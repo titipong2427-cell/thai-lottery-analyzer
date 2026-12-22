@@ -1,5 +1,7 @@
 "use client";
 
+/* eslint-disable react-hooks/set-state-in-effect -- โหลดค่าจาก localStorage/นาฬิกาเครื่องเมื่อ mount เท่านั้น (หลีกเลี่ยง hydration mismatch) */
+
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
@@ -166,6 +168,11 @@ export default function LotteryDashboard() {
         const parsedW = JSON.parse(savedWatch) as string[];
         if (Array.isArray(parsedW)) setWatchlist(parsedW);
       }
+      const savedBudget = localStorage.getItem("thai_lottery_budget_v1");
+      if (savedBudget) {
+        const parsedB = JSON.parse(savedBudget) as { id: string; label: string; spent: number; won: number }[];
+        if (Array.isArray(parsedB)) setBudgetEntries(parsedB);
+      }
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as LotteryDraw[];
@@ -185,10 +192,11 @@ export default function LotteryDashboard() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(draws));
       localStorage.setItem("thai_lottery_watchlist_v1", JSON.stringify(watchlist));
+      localStorage.setItem("thai_lottery_budget_v1", JSON.stringify(budgetEntries));
     } catch {
       // ignore storage quota errors
     }
-  }, [draws, watchlist, hydrated]);
+  }, [draws, watchlist, budgetEntries, hydrated]);
 
   const summary = useMemo(
     () => analyzeLotteryDraws(draws, weights, targetMonth),
@@ -436,7 +444,7 @@ export default function LotteryDashboard() {
       const data = await res.json();
       if (data?.message) {
         setImportMessage(data.message);
-        showToast("ตรวจสอบการซิงก์ผลล่าสุดเรียบร้อย");
+        showToast(data.ok ? "ซิงก์ผลล่าสุดสำเร็จ" : "ยังไม่ได้เชื่อมต่อแหล่งข้อมูลทางการ");
       }
     } catch {
       showToast("ไม่สามารถเชื่อมต่อ API ซิงก์ได้");
@@ -513,7 +521,7 @@ export default function LotteryDashboard() {
 
   const handleResetData = () => {
     setDraws(INITIAL_LOTTERY_DRAWS);
-    setImportMessage("รีเซ็ตกลับเป็นข้อมูลเริ่มต้น 72 งวด (3 ปี) แล้ว");
+    setImportMessage("รีเซ็ตกลับเป็นชุดข้อมูลตัวอย่างเริ่มต้นแล้ว");
   };
 
   const handleExportJson = () => {
@@ -533,8 +541,24 @@ export default function LotteryDashboard() {
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result)) as LotteryDraw[];
-        if (!Array.isArray(parsed) || parsed.length === 0 || !parsed[0].firstPrize || !parsed[0].back2) {
-          setImportMessage("ไฟล์ JSON ไม่ถูกต้องตามรูปแบบ LotteryDraw");
+        const isTriple = (v: unknown) =>
+          Array.isArray(v) && v.length === 2 && v.every((x) => /^\d{3}$/.test(String(x)));
+        const isValid =
+          Array.isArray(parsed) &&
+          parsed.length > 0 &&
+          parsed.every(
+            (d) =>
+              d &&
+              typeof d.id === "string" &&
+              typeof d.label === "string" &&
+              /^\d{4}-\d{2}-\d{2}$/.test(String(d.date)) &&
+              /^\d{6}$/.test(String(d.firstPrize)) &&
+              /^\d{2}$/.test(String(d.back2)) &&
+              isTriple(d.front3) &&
+              isTriple(d.back3)
+          );
+        if (!isValid) {
+          setImportMessage("ไฟล์ JSON ไม่ถูกต้อง ต้องมี id, label, date (YYYY-MM-DD), firstPrize 6 หลัก, back2 2 หลัก, front3/back3 อย่างละ 2 ชุด (3 หลัก) ครบทุกงวด");
           return;
         }
         setDraws(parsed);
@@ -547,6 +571,9 @@ export default function LotteryDashboard() {
     e.target.value = "";
   };
 
+  const isSampleData =
+    draws.length === INITIAL_LOTTERY_DRAWS.length &&
+    draws.every((d, i) => d.id === INITIAL_LOTTERY_DRAWS[i]?.id);
   const totalDigitsAnalyzed = summary.oddCount + summary.evenCount || 1;
   const oddPct = Math.round((summary.oddCount / totalDigitsAnalyzed) * 100);
   const evenPct = 100 - oddPct;
@@ -656,7 +683,7 @@ export default function LotteryDashboard() {
               ระบบวิเคราะห์ลอตเตอรี่ไทย
             </h1>
             <p className="text-sm text-slate-400">
-              วิเคราะห์ย้อนหลัง {summary.totalDraws} งวด (3 ปี) ครบทั้งรอบงวด รายเดือน แพทเทิร์นเลขตาม สถิติ 3 ตัว และ Backtest
+              วิเคราะห์จากข้อมูล {summary.totalDraws} งวดในระบบ ครบทั้งรอบงวด รายเดือน แพทเทิร์นเลขตาม สถิติ 3 ตัว และ Backtest
             </p>
           </div>
 
@@ -678,6 +705,19 @@ export default function LotteryDashboard() {
             </div>
           )}
         </header>
+
+        {isSampleData && (
+          <div
+            role="alert"
+            className="flex items-start gap-3 bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3 text-xs text-amber-200"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+            <p>
+              <strong>กำลังใช้ข้อมูลตัวอย่างเพื่อสาธิตระบบ</strong> — ชุดข้อมูลเริ่มต้นไม่ใช่ผลสลากกินแบ่งรัฐบาลทางการ
+              กรุณานำเข้าผลรางวัลจริงที่แท็บ &ldquo;ตรวจสลาก &amp; ประวัติ&rdquo; (Import JSON / เพิ่มงวดใหม่) ก่อนนำสถิติไปใช้อ้างอิง
+            </p>
+          </div>
+        )}
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === "overview" && (
@@ -986,7 +1026,7 @@ export default function LotteryDashboard() {
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <p className="text-xs text-slate-400">จำนวนงวดที่วิเคราะห์</p>
               <p className="mt-2 text-3xl font-semibold text-white">{summary.totalDraws}</p>
-              <p className="mt-1 text-xs text-emerald-400">ฐานข้อมูล 3 ปีย้อนหลัง (ปรับเพิ่มได้)</p>
+              <p className="mt-1 text-xs text-emerald-400">ข้อมูลตัวอย่าง (นำเข้าข้อมูลจริงได้)</p>
             </div>
 
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
@@ -2023,7 +2063,7 @@ export default function LotteryDashboard() {
                   onClick={handleResetData}
                   className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium cursor-pointer"
                 >
-                  รีเซ็ต 72 งวด
+                  รีเซ็ตข้อมูลตัวอย่าง
                 </button>
               </div>
             </div>
@@ -2154,7 +2194,7 @@ export default function LotteryDashboard() {
         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
         <p>
           <span className="text-slate-200 font-medium">หมายเหตุ:</span> ระบบนี้จัดทำขึ้นเพื่อการศึกษาและวิเคราะห์ข้อมูลสถิติเท่านั้น
-          ข้อมูลเริ่มต้นเป็นชุดข้อมูลตัวอย่างย้อนหลัง 72 งวด (3 ปี) ผู้ใช้สามารถนำเข้า/ส่งออกไฟล์ JSON หรือเพิ่มงวดจริงได้จากแท็บตรวจสลาก &amp; ประวัติ
+          ข้อมูลเริ่มต้นเป็นชุดข้อมูลตัวอย่างเพื่อสาธิตระบบ (ไม่ใช่ผลสลากทางการ) ผู้ใช้สามารถนำเข้า/ส่งออกไฟล์ JSON หรือเพิ่มงวดจริงได้จากแท็บตรวจสลาก &amp; ประวัติ
           ผลการออกรางวัลสลากกินแบ่งรัฐบาลเป็นเหตุการณ์สุ่ม ไม่สามารถรับประกันผลลัพธ์ในอนาคตได้ โปรดใช้วิจารณญาณในการตัดสินใจ
         </p>
       </footer>

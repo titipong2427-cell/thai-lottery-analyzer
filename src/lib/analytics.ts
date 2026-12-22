@@ -1,5 +1,11 @@
 import { LotteryDraw } from "@/data/lotteryData";
 
+/** แปลง YYYY-MM-DD เป็นเวลาท้องถิ่น (กัน timezone เลื่อนวัน/เดือน) */
+export function parseLocalDate(dateStr: string): Date {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
 export interface ScoringWeights {
   frequency: number; // % ความถี่รวม
   overdue: number; // % ระยะค้างออก
@@ -158,7 +164,7 @@ export function analyzeLotteryDraws(
     targetMonthIndex !== undefined
       ? targetMonthIndex
       : latestDraw
-      ? new Date(latestDraw.date).getMonth()
+      ? parseLocalDate(latestDraw.date).getMonth()
       : new Date().getMonth();
 
   const back2Total = Array(10).fill(0);
@@ -216,7 +222,7 @@ export function analyzeLotteryDraws(
   const reversedPairMap = new Map<string, number>();
 
   sorted.forEach((draw, idx) => {
-    const dt = new Date(draw.date);
+    const dt = parseLocalDate(draw.date);
     const dayOfMonth = dt.getDate();
     const monthIdx = dt.getMonth();
     const dowIdx = dt.getDay();
@@ -456,7 +462,7 @@ export function runBacktest(
   for (let i = 0; i < limit; i++) {
     const target = sorted[i];
     const history = sorted.slice(i + 1);
-    const targetMonth = new Date(target.date).getMonth();
+    const targetMonth = parseLocalDate(target.date).getMonth();
     const res = analyzeLotteryDraws(history, weights, targetMonth);
     const predicted = res.digitStats
       .slice()
@@ -559,7 +565,7 @@ export function analyzeNextDrawForecast(
   const base = analyzeLotteryDraws(draws, weights, targetMonthIndex);
   const matchingMonthCycle = draws
     .filter((d) => {
-      const dt = new Date(d.date);
+      const dt = parseLocalDate(d.date);
       const isMonth = dt.getMonth() === targetMonthIndex;
       const isEarly = dt.getDate() <= 10;
       return isMonth && (cycle === "early" ? isEarly : !isEarly);
