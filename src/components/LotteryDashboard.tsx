@@ -65,6 +65,13 @@ export default function LotteryDashboard() {
   const [weights, setWeights] = useState<ScoringWeights>(DEFAULT_WEIGHTS);
   const [targetMonth, setTargetMonth] = useState<number>(0);
   const [targetCycle, setTargetCycle] = useState<"early" | "mid">("early");
+  const [autoDrawInfo, setAutoDrawInfo] = useState<{
+    todayText: string;
+    nextDrawText: string;
+    nextCycle: "early" | "mid";
+    nextMonth: number;
+    daysLeft: number;
+  } | null>(null);
   const [backtestWindow, setBacktestWindow] = useState<number>(12);
   const [selectedTransitionDigit, setSelectedTransitionDigit] = useState<number>(5);
 
@@ -93,19 +100,54 @@ export default function LotteryDashboard() {
   const [newBack3, setNewBack3] = useState("");
   const [formError, setFormError] = useState("");
 
-  useEffect(() => {
-    const now = new Date();
+  const computeUpcomingDraw = (now: Date) => {
     const day = now.getDate();
-    if (day > 16) {
-      setTargetCycle("early");
-      setTargetMonth((now.getMonth() + 1) % 12);
-    } else if (day > 1) {
-      setTargetCycle("mid");
-      setTargetMonth(now.getMonth());
+    const month = now.getMonth();
+    const year = now.getFullYear();
+
+    let nextDay: number;
+    let nextMonth: number;
+    let nextYear: number;
+    let nextCycle: "early" | "mid";
+
+    if (day === 1) {
+      nextDay = 1;
+      nextMonth = month;
+      nextYear = year;
+      nextCycle = "early";
+    } else if (day <= 16) {
+      nextDay = 16;
+      nextMonth = month;
+      nextYear = year;
+      nextCycle = "mid";
     } else {
-      setTargetCycle("early");
-      setTargetMonth(now.getMonth());
+      nextDay = 1;
+      nextMonth = (month + 1) % 12;
+      nextYear = month === 11 ? year + 1 : year;
+      nextCycle = "early";
     }
+
+    const startOfToday = new Date(year, month, day);
+    const targetDate = new Date(nextYear, nextMonth, nextDay);
+    const daysLeft = Math.max(
+      0,
+      Math.round((targetDate.getTime() - startOfToday.getTime()) / (1000 * 60 * 60 * 24))
+    );
+
+    return {
+      todayText: `${day} ${THAI_MONTHS[month]} ${year + 543}`,
+      nextDrawText: `${nextDay} ${THAI_MONTHS[nextMonth]} ${nextYear + 543}`,
+      nextCycle,
+      nextMonth,
+      daysLeft,
+    };
+  };
+
+  useEffect(() => {
+    const info = computeUpcomingDraw(new Date());
+    setAutoDrawInfo(info);
+    setTargetCycle(info.nextCycle);
+    setTargetMonth(info.nextMonth);
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
@@ -417,6 +459,29 @@ export default function LotteryDashboard() {
                 <p className="text-xs text-slate-400 mt-0.5">
                   อ้างอิงสถิติตรงเดือน+รอบงวด {forecast.sampleDrawsCount} งวด รวมกับฐานข้อมูลทั้งหมด {summary.totalDraws} งวด (เพื่อการศึกษาทางสถิติ ไม่รับประกันผล)
                 </p>
+                {autoDrawInfo && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-950/80 border border-slate-700 text-slate-300">
+                      <CalendarDays className="w-3.5 h-3.5 text-emerald-400" />
+                      วันนี้: <strong className="text-white">{autoDrawInfo.todayText}</strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                      งวดถัดไปอัตโนมัติ: <strong>{autoDrawInfo.nextDrawText}</strong>{" "}
+                      ({autoDrawInfo.daysLeft === 0 ? "ออกวันนี้" : `อีก ${autoDrawInfo.daysLeft} วัน`})
+                    </span>
+                    {(targetCycle !== autoDrawInfo.nextCycle || targetMonth !== autoDrawInfo.nextMonth) && (
+                      <button
+                        onClick={() => {
+                          setTargetCycle(autoDrawInfo.nextCycle);
+                          setTargetMonth(autoDrawInfo.nextMonth);
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30 cursor-pointer"
+                      >
+                        กลับไปงวดถัดไปอัตโนมัติ
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
