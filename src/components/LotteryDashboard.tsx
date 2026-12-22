@@ -7,6 +7,8 @@ import {
   CartesianGrid,
   Cell,
   Legend,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -39,6 +41,7 @@ import {
   analyzeLotteryDraws,
   analyzeMultiModelConsensus,
   analyzeNextDrawForecast,
+  analyzeStatisticalLab,
   analyzeThreeDigitForecast,
   checkLotteryTicket,
   DEFAULT_WEIGHTS,
@@ -89,6 +92,9 @@ export default function LotteryDashboard() {
   const [watchlist, setWatchlist] = useState<string[]>([]);
   const [watchInput, setWatchInput] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [budgetEntries, setBudgetEntries] = useState<{ id: string; label: string; spent: number; won: number }[]>([]);
+  const [budgetSpent, setBudgetSpent] = useState("");
+  const [budgetWon, setBudgetWon] = useState("");
 
   // Checker & history states
   const [ticketInput, setTicketInput] = useState("");
@@ -209,6 +215,11 @@ export default function LotteryDashboard() {
     [draws]
   );
 
+  const statLab = useMemo(
+    () => analyzeStatisticalLab(draws),
+    [draws]
+  );
+
   useEffect(() => {
     if (generatedNumbers.length === 0 && summary.topRecommendedDigits.length > 0) {
       const top3 = summary.topRecommendedDigits.slice(0, 3).map((d) => d.digit);
@@ -293,6 +304,107 @@ export default function LotteryDashboard() {
     } catch {
       showToast("ไม่สามารถคัดลอกอัตโนมัติได้");
     }
+  };
+
+  const handleDownloadSummaryPng = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 1080;
+    canvas.height = 1080;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    // Background Obsidian gradient
+    const grad = ctx.createLinearGradient(0, 0, 1080, 1080);
+    grad.addColorStop(0, "#0b0f17");
+    grad.addColorStop(1, "#131c2e");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1080, 1080);
+
+    // Gold border frame
+    ctx.strokeStyle = "rgba(212, 175, 55, 0.45)";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(42, 42, 996, 996);
+
+    // Header
+    ctx.fillStyle = "#d4af37";
+    ctx.font = "bold 36px sans-serif";
+    ctx.fillText("THAI LOTTERY ANALYTICS STUDIO", 90, 125);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 54px sans-serif";
+    ctx.fillText(`${forecast.cycleLabel} • เดือน ${forecast.targetMonthLabel}`, 90, 200);
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "26px sans-serif";
+    ctx.fillText(`ฐานข้อมูลสถิติ ${summary.totalDraws} งวดย้อนหลัง`, 90, 250);
+
+    // Divider
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(90, 290);
+    ctx.lineTo(990, 290);
+    ctx.stroke();
+
+    // Top 4 digits
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("เลขเด่นประจำงวด (Top 4)", 90, 355);
+
+    forecast.topDigits.forEach((d, idx) => {
+      const x = 90 + idx * 230;
+      ctx.fillStyle = "rgba(212, 175, 55, 0.14)";
+      ctx.fillRect(x, 385, 200, 145);
+      ctx.strokeStyle = "rgba(212, 175, 55, 0.5)";
+      ctx.strokeRect(x, 385, 200, 145);
+
+      ctx.fillStyle = "#e5c158";
+      ctx.font = "bold 76px sans-serif";
+      ctx.fillText(d.digit, x + 78, 472);
+
+      ctx.fillStyle = "#34d399";
+      ctx.font = "22px sans-serif";
+      ctx.fillText(`${d.score} pts`, x + 64, 512);
+    });
+
+    // Suggested 2D pairs
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText("ชุดเลขท้าย 2 ตัวแนะนำ", 90, 610);
+
+    forecast.suggestedPairs2D.forEach((p, idx) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      const x = 90 + col * 310;
+      const y = 640 + row * 115;
+      ctx.fillStyle = "rgba(16, 185, 129, 0.1)";
+      ctx.fillRect(x, y, 280, 92);
+      ctx.strokeStyle = "rgba(16, 185, 129, 0.45)";
+      ctx.strokeRect(x, y, 280, 92);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 48px sans-serif";
+      ctx.fillText(p.num, x + 102, y + 63);
+    });
+
+    // Consensus footer
+    const consensusText =
+      consensus.consensusDigits.length > 0
+        ? `เลขชน (≥2 สูตร): ${consensus.consensusDigits.map((c) => c.digit).join(", ")}`
+        : "ไม่มีเลขชนในรอบนี้";
+    ctx.fillStyle = "#e5c158";
+    ctx.font = "bold 28px sans-serif";
+    ctx.fillText(consensusText, 90, 920);
+
+    ctx.fillStyle = "#64748b";
+    ctx.font = "22px sans-serif";
+    ctx.fillText("*เพื่อการศึกษาและวิเคราะห์ทางสถิติเท่านั้น ไม่รับประกันผลการออกรางวัล", 90, 985);
+
+    const link = document.createElement("a");
+    link.download = `lottery-summary-${forecast.targetMonthLabel}-${forecast.cycle}.png`;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+    showToast("ดาวน์โหลดภาพสรุป PNG สำเร็จ");
   };
 
   const handleCopyForecastSummary = () => {
@@ -668,15 +780,24 @@ export default function LotteryDashboard() {
 
               {/* Suggested 2-digit Pairs */}
               <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <p className="text-xs text-slate-400">ชุดเลขท้าย 2 ตัวแนะนำ (คลิกเพื่อคัดลอก)</p>
-                  <button
-                    onClick={handleCopyForecastSummary}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-emerald-300 cursor-pointer"
-                  >
-                    <Copy className="w-3 h-3" />
-                    คัดลอกสรุป
-                  </button>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <p className="text-xs text-slate-400">ชุดเลขท้าย 2 ตัวแนะนำ (คลิกคัดลอก)</p>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={handleDownloadSummaryPng}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#d4af37]/20 hover:bg-[#d4af37]/30 border border-[#d4af37]/40 text-[11px] text-[#e5c158] cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      ภาพ PNG
+                    </button>
+                    <button
+                      onClick={handleCopyForecastSummary}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-emerald-300 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      คัดลอกสรุป
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
                   {forecast.suggestedPairs2D.map((pair) => (
@@ -1342,6 +1463,65 @@ export default function LotteryDashboard() {
       {/* TAB 4: DEEP ANALYTICS */}
       {activeTab === "analytics" && (
         <div className="space-y-6">
+          {/* Statistical Lab: Trend Line + Chi-Square / Z-Score */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-[#111827]/80 border border-white/[0.08] rounded-2xl p-5 sm:p-6">
+              <h2 className="text-lg font-semibold text-white">กราฟแนวโน้มผลรวม 12 งวดล่าสุด</h2>
+              <p className="text-xs text-slate-400 mt-1 mb-4">ดูการสวิงของผลรวมเลขท้าย 2 ตัว (หลักสิบ + หลักหน่วย)</p>
+              <div className="h-64 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={statLab.trend12Draws} margin={{ top: 10, right: 12, left: -16, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis dataKey="label" stroke="#94a3b8" fontSize={11} />
+                    <YAxis stroke="#94a3b8" domain={[0, 18]} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#0b0f17",
+                        borderColor: "rgba(255,255,255,0.12)",
+                        borderRadius: "12px",
+                      }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="sum"
+                      name="ผลรวม 2 ตัว"
+                      stroke="#e5c158"
+                      strokeWidth={3}
+                      dot={{ r: 4, fill: "#10b981" }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="bg-[#111827]/80 border border-white/[0.08] rounded-2xl p-5 sm:p-6 space-y-4">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Statistical Lab (Chi-Square &amp; Z-Score)</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  ค่า Chi-Square: <strong className="text-[#e5c158]">{statLab.chiSquare}</strong> (ค่าคาดหวัง {statLab.expectedPerDigit} ครั้ง/เลข)
+                </p>
+                <p className="text-xs text-emerald-300 mt-1">{statLab.interpretation}</p>
+              </div>
+              <div className="grid grid-cols-5 gap-2 text-center text-xs">
+                {statLab.zScores.map((z) => (
+                  <div
+                    key={z.digit}
+                    className={`rounded-xl p-2 border ${
+                      z.status === "high"
+                        ? "bg-[#d4af37]/15 border-[#d4af37]/40 text-[#e5c158]"
+                        : z.status === "low"
+                        ? "bg-sky-500/10 border-sky-500/30 text-sky-300"
+                        : "bg-[#0b0f17]/70 border-white/[0.07] text-slate-300"
+                    }`}
+                  >
+                    <p className="text-base font-bold">{z.digit}</p>
+                    <p className="text-[10px]">z: {z.zScore > 0 ? `+${z.zScore}` : z.zScore}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
               <h2 className="text-lg font-semibold text-white">เปรียบเทียบหลักสิบ vs หลักหน่วย (ท้าย 2 ตัว)</h2>
@@ -1690,6 +1870,61 @@ export default function LotteryDashboard() {
       {/* TAB 6: HISTORY & CHECKER */}
       {activeTab === "history" && (
         <div className="space-y-6">
+          {/* Budget Tracker */}
+          <div className="bg-[#111827]/80 border border-white/[0.08] rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-semibold text-white">บันทึกงบประมาณ &amp; สรุปผล (Budget Tracker)</h2>
+                <p className="text-xs text-slate-400">คุมวินัยการซื้อต่อรอบ เก็บข้อมูลไว้ในเครื่องอัตโนมัติ</p>
+              </div>
+              <div className="flex gap-3 text-xs">
+                <span className="px-3 py-1.5 rounded-lg bg-[#0b0f17] border border-white/[0.08] text-slate-300">
+                  ซื้อรวม: <strong className="text-white">{budgetEntries.reduce((s, x) => s + x.spent, 0).toLocaleString()} ฿</strong>
+                </span>
+                <span className="px-3 py-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                  รับรางวัลรวม: <strong>{budgetEntries.reduce((s, x) => s + x.won, 0).toLocaleString()} ฿</strong>
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="number"
+                placeholder="ยอดซื้อ (บาท)"
+                value={budgetSpent}
+                onChange={(e) => setBudgetSpent(e.target.value)}
+                className="flex-1 bg-[#0b0f17] border border-white/[0.1] rounded-xl px-3 py-2 text-sm text-white"
+              />
+              <input
+                type="number"
+                placeholder="ยอดถูกรางวัล (บาท)"
+                value={budgetWon}
+                onChange={(e) => setBudgetWon(e.target.value)}
+                className="flex-1 bg-[#0b0f17] border border-white/[0.1] rounded-xl px-3 py-2 text-sm text-white"
+              />
+              <button
+                onClick={() => {
+                  const s = Number(budgetSpent) || 0;
+                  const w = Number(budgetWon) || 0;
+                  if (s <= 0 && w <= 0) return;
+                  const entry = {
+                    id: String(Date.now()),
+                    label: summary.latestDraw?.label ?? "งวดนี้",
+                    spent: s,
+                    won: w,
+                  };
+                  setBudgetEntries((prev) => [entry, ...prev]);
+                  setBudgetSpent("");
+                  setBudgetWon("");
+                  showToast("บันทึกงบประมาณเรียบร้อย");
+                }}
+                className="px-4 py-2 rounded-xl bg-[#d4af37] hover:bg-[#e5c158] text-[#0b0f17] text-sm font-semibold cursor-pointer"
+              >
+                บันทึก
+              </button>
+            </div>
+          </div>
+
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
             <h2 className="text-lg font-semibold text-white flex items-center gap-2">
               <Ticket className="w-5 h-5 text-emerald-400" />

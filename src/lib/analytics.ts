@@ -741,6 +741,62 @@ export function analyzeThreeDigitForecast(draws: LotteryDraw[]): ThreeDigitForec
   };
 }
 
+export interface StatisticalLabResult {
+  expectedPerDigit: number;
+  chiSquare: number;
+  interpretation: string;
+  zScores: { digit: string; count: number; zScore: number; status: "high" | "normal" | "low" }[];
+  trend12Draws: { label: string; back2: string; sum: number }[];
+}
+
+export function analyzeStatisticalLab(draws: LotteryDraw[]): StatisticalLabResult {
+  const sorted = [...draws].sort((a, b) => b.date.localeCompare(a.date));
+  const counts = Array(10).fill(0);
+  sorted.forEach((d) => {
+    const b2 = d.back2.padStart(2, "0");
+    counts[Number(b2[0])]++;
+    counts[Number(b2[1])]++;
+  });
+
+  const totalObserved = sorted.length * 2;
+  const expected = totalObserved / 10 || 1;
+  let chiSquare = 0;
+  const zScores = counts.map((count, idx) => {
+    const diff = count - expected;
+    chiSquare += (diff * diff) / expected;
+    const z = Number((diff / Math.sqrt(expected)).toFixed(2));
+    const status: "high" | "normal" | "low" = z >= 1.5 ? "high" : z <= -1.5 ? "low" : "normal";
+    return { digit: String(idx), count, zScore: z, status };
+  });
+
+  const chiRounded = Number(chiSquare.toFixed(2));
+  // Critical value df=9, alpha=0.05 ≈ 16.92
+  const interpretation =
+    chiRounded > 16.92
+      ? "มีความเบี่ยงเบนจากความสุ่มอย่างมีนัยสำคัญ (p < 0.05) ในกลุ่มตัวอย่างชุดนี้"
+      : "การกระจายตัวยังอยู่ในเกณฑ์ความผันผวนแบบสุ่มปกติ (Uniform Randomness)";
+
+  const trend12Draws = sorted
+    .slice(0, 12)
+    .reverse()
+    .map((d) => {
+      const b2 = d.back2.padStart(2, "0");
+      return {
+        label: d.label.replace(/ 25\d\d/, ""),
+        back2: b2,
+        sum: Number(b2[0]) + Number(b2[1]),
+      };
+    });
+
+  return {
+    expectedPerDigit: Number(expected.toFixed(1)),
+    chiSquare: chiRounded,
+    interpretation,
+    zScores: zScores.sort((a, b) => b.zScore - a.zScore),
+    trend12Draws,
+  };
+}
+
 export function checkLotteryTicket(ticketRaw: string, draws: LotteryDraw[]): CheckResult {
   const ticket = ticketRaw.replace(/\D/g, "").slice(0, 6);
   if (ticket.length !== 6) {
