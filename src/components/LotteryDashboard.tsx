@@ -37,7 +37,9 @@ import {
 import { INITIAL_LOTTERY_DRAWS, LotteryDraw } from "@/data/lotteryData";
 import {
   analyzeLotteryDraws,
+  analyzeMultiModelConsensus,
   analyzeNextDrawForecast,
+  analyzeThreeDigitForecast,
   checkLotteryTicket,
   DEFAULT_WEIGHTS,
   generateSmartNumbers,
@@ -84,6 +86,9 @@ export default function LotteryDashboard() {
   const [generatedNumbers, setGeneratedNumbers] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
   const [toastMsg, setToastMsg] = useState("");
+  const [watchlist, setWatchlist] = useState<string[]>([]);
+  const [watchInput, setWatchInput] = useState("");
+  const [syncing, setSyncing] = useState(false);
 
   // Checker & history states
   const [ticketInput, setTicketInput] = useState("");
@@ -150,6 +155,11 @@ export default function LotteryDashboard() {
     setTargetCycle(info.nextCycle);
     setTargetMonth(info.nextMonth);
     try {
+      const savedWatch = localStorage.getItem("thai_lottery_watchlist_v1");
+      if (savedWatch) {
+        const parsedW = JSON.parse(savedWatch) as string[];
+        if (Array.isArray(parsedW)) setWatchlist(parsedW);
+      }
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved) as LotteryDraw[];
@@ -168,10 +178,11 @@ export default function LotteryDashboard() {
     if (!hydrated) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(draws));
+      localStorage.setItem("thai_lottery_watchlist_v1", JSON.stringify(watchlist));
     } catch {
       // ignore storage quota errors
     }
-  }, [draws, hydrated]);
+  }, [draws, watchlist, hydrated]);
 
   const summary = useMemo(
     () => analyzeLotteryDraws(draws, weights, targetMonth),
@@ -186,6 +197,16 @@ export default function LotteryDashboard() {
   const forecast = useMemo(
     () => analyzeNextDrawForecast(draws, targetMonth, targetCycle, weights),
     [draws, targetMonth, targetCycle, weights]
+  );
+
+  const consensus = useMemo(
+    () => analyzeMultiModelConsensus(draws, targetMonth, targetCycle),
+    [draws, targetMonth, targetCycle]
+  );
+
+  const threeDigitForecast = useMemo(
+    () => analyzeThreeDigitForecast(draws),
+    [draws]
   );
 
   useEffect(() => {
@@ -283,6 +304,33 @@ export default function LotteryDashboard() {
         : ""
     }\n✨ เลขเด่น Top 4: ${topStr}\n🎯 คู่ 2 ตัวแนะนำ: ${pairsStr}\n*ข้อมูลเพื่อการศึกษาทางสถิติ ไม่รับประกันผลรางวัล`;
     handleCopyText(text, "คัดลอกสรุปแนวทางสำหรับแชร์แล้ว");
+  };
+
+  const handleAddWatch = (num: string) => {
+    const clean = num.replace(/\D/g, "").slice(0, 6);
+    if (!clean) return;
+    setWatchlist((prev) => (prev.includes(clean) ? prev : [clean, ...prev]));
+    showToast(`บันทึกเลข ${clean} เข้า Watchlist แล้ว`);
+  };
+
+  const handleRemoveWatch = (num: string) => {
+    setWatchlist((prev) => prev.filter((x) => x !== num));
+  };
+
+  const handleSyncLatest = async () => {
+    setSyncing(true);
+    try {
+      const res = await fetch("/api/sync-latest");
+      const data = await res.json();
+      if (data?.message) {
+        setImportMessage(data.message);
+        showToast("ตรวจสอบการซิงก์ผลล่าสุดเรียบร้อย");
+      }
+    } catch {
+      showToast("ไม่สามารถเชื่อมต่อ API ซิงก์ได้");
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const handleCopyAll = async () => {
@@ -664,6 +712,150 @@ export default function LotteryDashboard() {
                   </div>
                 ) : (
                   <p className="text-xs text-slate-500">ยังไม่มีข้อมูลงวดตรงรอบ+เดือนนี้ในฐานข้อมูล</p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* NEW: Multi-Model Consensus + 3-Digit Forecast + Watchlist */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Multi-Model Consensus */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div>
+                <h3 className="text-base font-semibold text-white">เทียบ 3 สูตร &amp; หาเลขชน</h3>
+                <p className="text-xs text-slate-400">เลขที่ติด Top 4 จากหลายสูตรพร้อมกัน</p>
+              </div>
+              <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+                  <p className="text-amber-300 font-medium mb-1">ความถี่</p>
+                  <p className="font-semibold text-white">{consensus.hotTop.map((x) => x.digit).join(" ")}</p>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+                  <p className="text-sky-300 font-medium mb-1">ค้างออก</p>
+                  <p className="font-semibold text-white">{consensus.coldTop.map((x) => x.digit).join(" ")}</p>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-2">
+                  <p className="text-emerald-300 font-medium mb-1">รอบ/เดือน</p>
+                  <p className="font-semibold text-white">{consensus.seasonalTop.map((x) => x.digit).join(" ")}</p>
+                </div>
+              </div>
+              <div>
+                <p className="text-xs text-slate-400 mb-2">เลขชน (ติด ≥ 2 สูตร)</p>
+                <div className="flex flex-wrap gap-2">
+                  {consensus.consensusDigits.length > 0 ? (
+                    consensus.consensusDigits.map((c) => (
+                      <span
+                        key={c.digit}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 text-xs font-semibold"
+                      >
+                        เลข {c.digit} ({c.votes}/3 สูตร)
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-xs text-slate-500">ไม่มีเลขชนในรอบนี้</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* 3-Digit Positional Forecast */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div>
+                <h3 className="text-base font-semibold text-white">วิเคราะห์เลข 3 ตัวเด่น</h3>
+                <p className="text-xs text-slate-400">แยกตามหลักร้อย / สิบ / หน่วย (จากสถิติย้อนหลัง)</p>
+              </div>
+              <div className="space-y-3 text-xs">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                  <p className="text-sky-300 font-medium mb-1.5">
+                    เลขหน้า 3 ตัว (ร้อย:{threeDigitForecast.front3Top.hundreds.join(",")} • สิบ:{threeDigitForecast.front3Top.tens.join(",")} • หน่วย:{threeDigitForecast.front3Top.ones.join(",")})
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {threeDigitForecast.suggestedFront3.map((n) => (
+                      <button
+                        key={n}
+                        onClick={() => handleAddWatch(n)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 border border-sky-500/30 hover:border-sky-400 text-white font-semibold tracking-wider cursor-pointer"
+                      >
+                        {n} +
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                  <p className="text-purple-300 font-medium mb-1.5">
+                    เลขท้าย 3 ตัว (ร้อย:{threeDigitForecast.back3Top.hundreds.join(",")} • สิบ:{threeDigitForecast.back3Top.tens.join(",")} • หน่วย:{threeDigitForecast.back3Top.ones.join(",")})
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {threeDigitForecast.suggestedBack3.map((n) => (
+                      <button
+                        key={n}
+                        onClick={() => handleAddWatch(n)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-900 border border-purple-500/30 hover:border-purple-400 text-white font-semibold tracking-wider cursor-pointer"
+                      >
+                        {n} +
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Watchlist */}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-3">
+              <div>
+                <h3 className="text-base font-semibold text-white">Watchlist (เลขที่บันทึกไว้)</h3>
+                <p className="text-xs text-slate-400">บันทึกเลขเก็บไว้เทียบกับงวดล่าสุดอัตโนมัติ</p>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={6}
+                  placeholder="เพิ่มเลข 2–6 หลัก..."
+                  value={watchInput}
+                  onChange={(e) => setWatchInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  onClick={() => {
+                    handleAddWatch(watchInput);
+                    setWatchInput("");
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-semibold cursor-pointer"
+                >
+                  บันทึก
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2 max-h-28 overflow-y-auto">
+                {watchlist.length === 0 ? (
+                  <p className="text-xs text-slate-500">ยังไม่มีเลขใน Watchlist (คลิกเลข 3 ตัวหรือพิมพ์เพิ่มได้)</p>
+                ) : (
+                  watchlist.map((num) => {
+                    const matchedLatest =
+                      summary.latestDraw &&
+                      (summary.latestDraw.back2 === num ||
+                        summary.latestDraw.front3.includes(num) ||
+                        summary.latestDraw.back3.includes(num) ||
+                        summary.latestDraw.firstPrize === num);
+                    return (
+                      <span
+                        key={num}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border ${
+                          matchedLatest
+                            ? "bg-emerald-500/20 border-emerald-400 text-emerald-300"
+                            : "bg-slate-950 border-slate-700 text-slate-200"
+                        }`}
+                      >
+                        {num}
+                        {matchedLatest && <span className="text-[10px]">✓</span>}
+                        <button
+                          onClick={() => handleRemoveWatch(num)}
+                          className="text-slate-500 hover:text-rose-400 cursor-pointer"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -1562,6 +1754,14 @@ export default function LotteryDashboard() {
                 >
                   <Plus className="w-4 h-4" />
                   เพิ่มงวดใหม่
+                </button>
+                <button
+                  onClick={handleSyncLatest}
+                  disabled={syncing}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-medium cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+                  {syncing ? "กำลังซิงก์..." : "ซิงก์ผลล่าสุด"}
                 </button>
                 <button
                   onClick={handleExportJson}

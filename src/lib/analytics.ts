@@ -639,6 +639,108 @@ export function analyzeNextDrawForecast(
   };
 }
 
+export interface MultiModelConsensus {
+  hotTop: { digit: string; value: number }[];
+  coldTop: { digit: string; value: number }[];
+  seasonalTop: { digit: string; value: number }[];
+  consensusDigits: { digit: string; votes: number; sources: string[] }[];
+}
+
+export interface ThreeDigitForecast {
+  front3Top: { hundreds: string[]; tens: string[]; ones: string[] };
+  back3Top: { hundreds: string[]; tens: string[]; ones: string[] };
+  suggestedFront3: string[];
+  suggestedBack3: string[];
+}
+
+export function analyzeMultiModelConsensus(
+  draws: LotteryDraw[],
+  targetMonthIndex: number,
+  cycle: "early" | "mid"
+): MultiModelConsensus {
+  const base = analyzeLotteryDraws(draws, DEFAULT_WEIGHTS, targetMonthIndex);
+  const hotTop = base.digitStats
+    .slice()
+    .sort((a, b) => b.back2Total - a.back2Total)
+    .slice(0, 4)
+    .map((d) => ({ digit: d.digit, value: d.back2Total }));
+
+  const coldTop = base.digitStats
+    .slice()
+    .sort((a, b) => b.overdueDraws - a.overdueDraws)
+    .slice(0, 4)
+    .map((d) => ({ digit: d.digit, value: d.overdueDraws }));
+
+  const forecast = analyzeNextDrawForecast(draws, targetMonthIndex, cycle, {
+    frequency: 15,
+    overdue: 10,
+    momentum: 25,
+    seasonal: 50,
+  });
+  const seasonalTop = forecast.topDigits.map((d) => ({ digit: d.digit, value: d.score }));
+
+  const voteMap = new Map<string, string[]>();
+  const addVotes = (list: { digit: string }[], label: string) => {
+    list.forEach((item) => {
+      const existing = voteMap.get(item.digit) ?? [];
+      voteMap.set(item.digit, [...existing, label]);
+    });
+  };
+  addVotes(hotTop, "ความถี่");
+  addVotes(coldTop, "ค้างออก");
+  addVotes(seasonalTop, "รอบ/เดือน");
+
+  const consensusDigits = Array.from(voteMap.entries())
+    .map(([digit, sources]) => ({ digit, votes: sources.length, sources }))
+    .filter((x) => x.votes >= 2)
+    .sort((a, b) => b.votes - a.votes || a.digit.localeCompare(b.digit));
+
+  return { hotTop, coldTop, seasonalTop, consensusDigits };
+}
+
+export function analyzeThreeDigitForecast(draws: LotteryDraw[]): ThreeDigitForecast {
+  const countPositions = (getter: (d: LotteryDraw) => [string, string]) => {
+    const h = Array(10).fill(0);
+    const t = Array(10).fill(0);
+    const o = Array(10).fill(0);
+    draws.forEach((draw) => {
+      getter(draw).forEach((s) => {
+        const padded = s.padStart(3, "0");
+        h[Number(padded[0])]++;
+        t[Number(padded[1])]++;
+        o[Number(padded[2])]++;
+      });
+    });
+    const top2 = (arr: number[]) =>
+      arr
+        .map((c, idx) => ({ digit: String(idx), c }))
+        .sort((a, b) => b.c - a.c)
+        .slice(0, 2)
+        .map((x) => x.digit);
+    return { hundreds: top2(h), tens: top2(t), ones: top2(o) };
+  };
+
+  const front3Top = countPositions((d) => d.front3);
+  const back3Top = countPositions((d) => d.back3);
+
+  const buildCombos = (pos: { hundreds: string[]; tens: string[]; ones: string[] }) => {
+    const out: string[] = [];
+    for (const h of pos.hundreds) {
+      for (const t of pos.tens) {
+        if (out.length < 4) out.push(`${h}${t}${pos.ones[0]}`);
+      }
+    }
+    return out;
+  };
+
+  return {
+    front3Top,
+    back3Top,
+    suggestedFront3: buildCombos(front3Top),
+    suggestedBack3: buildCombos(back3Top),
+  };
+}
+
 export function checkLotteryTicket(ticketRaw: string, draws: LotteryDraw[]): CheckResult {
   const ticket = ticketRaw.replace(/\D/g, "").slice(0, 6);
   if (ticket.length !== 6) {
