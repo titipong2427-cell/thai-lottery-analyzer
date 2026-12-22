@@ -37,6 +37,7 @@ import {
 import { INITIAL_LOTTERY_DRAWS, LotteryDraw } from "@/data/lotteryData";
 import {
   analyzeLotteryDraws,
+  analyzeNextDrawForecast,
   checkLotteryTicket,
   DEFAULT_WEIGHTS,
   generateSmartNumbers,
@@ -62,7 +63,8 @@ export default function LotteryDashboard() {
 
   // Scoring weights & seasonal target month
   const [weights, setWeights] = useState<ScoringWeights>(DEFAULT_WEIGHTS);
-  const [targetMonth, setTargetMonth] = useState<number>(11);
+  const [targetMonth, setTargetMonth] = useState<number>(0);
+  const [targetCycle, setTargetCycle] = useState<"early" | "mid">("early");
   const [backtestWindow, setBacktestWindow] = useState<number>(12);
   const [selectedTransitionDigit, setSelectedTransitionDigit] = useState<number>(5);
 
@@ -92,7 +94,18 @@ export default function LotteryDashboard() {
   const [formError, setFormError] = useState("");
 
   useEffect(() => {
-    setTargetMonth(new Date().getMonth());
+    const now = new Date();
+    const day = now.getDate();
+    if (day > 16) {
+      setTargetCycle("early");
+      setTargetMonth((now.getMonth() + 1) % 12);
+    } else if (day > 1) {
+      setTargetCycle("mid");
+      setTargetMonth(now.getMonth());
+    } else {
+      setTargetCycle("early");
+      setTargetMonth(now.getMonth());
+    }
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
@@ -125,6 +138,11 @@ export default function LotteryDashboard() {
   const backtest = useMemo(
     () => runBacktest(draws, weights, 4, backtestWindow),
     [draws, weights, backtestWindow]
+  );
+
+  const forecast = useMemo(
+    () => analyzeNextDrawForecast(draws, targetMonth, targetCycle, weights),
+    [draws, targetMonth, targetCycle, weights]
   );
 
   useEffect(() => {
@@ -385,6 +403,123 @@ export default function LotteryDashboard() {
       {/* TAB 1: OVERVIEW */}
       {activeTab === "overview" && (
         <div className="space-y-6">
+          {/* Next Draw Forecast Card */}
+          <div className="bg-gradient-to-br from-slate-900 via-slate-900/95 to-emerald-950/40 border border-amber-500/30 rounded-2xl p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-medium mb-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  วิเคราะห์แนวทางงวดที่จะออกถัดไป (แยกตามรอบ &amp; เดือน)
+                </div>
+                <h2 className="text-xl font-semibold text-white">
+                  {forecast.cycleLabel} • เดือน {forecast.targetMonthLabel}
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  อ้างอิงสถิติตรงเดือน+รอบงวด {forecast.sampleDrawsCount} งวด รวมกับฐานข้อมูลทั้งหมด {summary.totalDraws} งวด (เพื่อการศึกษาทางสถิติ ไม่รับประกันผล)
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex bg-slate-950 border border-slate-800 rounded-xl p-1">
+                  <button
+                    onClick={() => setTargetCycle("early")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                      targetCycle === "early"
+                        ? "bg-emerald-500 text-slate-950"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    งวดวันที่ 1
+                  </button>
+                  <button
+                    onClick={() => setTargetCycle("mid")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                      targetCycle === "mid"
+                        ? "bg-emerald-500 text-slate-950"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    งวดวันที่ 16
+                  </button>
+                </div>
+
+                <select
+                  value={targetMonth}
+                  onChange={(e) => setTargetMonth(Number(e.target.value))}
+                  className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                >
+                  {THAI_MONTHS.map((m, idx) => (
+                    <option key={m} value={idx}>
+                      เดือน {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* Top 4 Digits */}
+              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+                <p className="text-xs text-slate-400 mb-3">เลขเด่นประจำงวด (Top 4 ตัว)</p>
+                <div className="grid grid-cols-4 gap-2">
+                  {forecast.topDigits.map((d, i) => (
+                    <div
+                      key={d.digit}
+                      className={`rounded-xl p-2.5 text-center border ${
+                        i === 0
+                          ? "bg-amber-500/20 border-amber-400/50"
+                          : "bg-slate-900 border-slate-800"
+                      }`}
+                    >
+                      <p className="text-2xl font-bold text-amber-300">{d.digit}</p>
+                      <p className="text-[11px] text-emerald-300 font-medium">{d.score} pts</p>
+                      <p className="text-[10px] text-slate-500 mt-0.5">รอบนี้ {d.cycleCount}x</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Suggested 2-digit Pairs */}
+              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+                <p className="text-xs text-slate-400 mb-3">ชุดเลขท้าย 2 ตัวเด่นแนะนำ (6 ชุด)</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {forecast.suggestedPairs2D.map((pair) => (
+                    <div
+                      key={pair.num}
+                      title={pair.reason}
+                      className="bg-slate-900 border border-emerald-500/30 rounded-xl py-2.5 text-center"
+                    >
+                      <p className="text-xl font-semibold tracking-widest text-white">{pair.num}</p>
+                      <p className="text-[10px] text-emerald-400">{pair.score} pts</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Historical draws in same month & cycle */}
+              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
+                <p className="text-xs text-slate-400 mb-3">
+                  สถิติออกจริง ({forecast.cycleLabel} เดือน {forecast.targetMonthLabel})
+                </p>
+                {forecast.historicalBack2InMonthCycle.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {forecast.historicalBack2InMonthCycle.map((item) => (
+                      <div
+                        key={item.label}
+                        className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="text-slate-400">{item.label}: </span>
+                        <span className="font-semibold text-amber-300">{item.back2}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">ยังไม่มีข้อมูลงวดตรงรอบ+เดือนนี้ในฐานข้อมูล</p>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <p className="text-xs text-slate-400">จำนวนงวดที่วิเคราะห์</p>

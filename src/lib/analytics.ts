@@ -526,6 +526,119 @@ export function generateSmartNumbers(options: {
   return Array.from(results);
 }
 
+export interface NextDrawForecast {
+  targetMonthIndex: number;
+  targetMonthLabel: string;
+  cycle: "early" | "mid";
+  cycleLabel: string;
+  sampleDrawsCount: number;
+  topDigits: {
+    digit: string;
+    score: number;
+    monthCount: number;
+    cycleCount: number;
+    totalCount: number;
+  }[];
+  suggestedPairs2D: {
+    num: string;
+    score: number;
+    reason: string;
+  }[];
+  historicalBack2InMonthCycle: {
+    label: string;
+    back2: string;
+  }[];
+}
+
+export function analyzeNextDrawForecast(
+  draws: LotteryDraw[],
+  targetMonthIndex: number,
+  cycle: "early" | "mid",
+  weights: ScoringWeights = DEFAULT_WEIGHTS
+): NextDrawForecast {
+  const base = analyzeLotteryDraws(draws, weights, targetMonthIndex);
+  const matchingMonthCycle = draws
+    .filter((d) => {
+      const dt = new Date(d.date);
+      const isMonth = dt.getMonth() === targetMonthIndex;
+      const isEarly = dt.getDate() <= 10;
+      return isMonth && (cycle === "early" ? isEarly : !isEarly);
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const monthCycleCounts = Array(10).fill(0);
+  matchingMonthCycle.forEach((d) => {
+    const b2 = d.back2.padStart(2, "0");
+    monthCycleCounts[Number(b2[0])]++;
+    monthCycleCounts[Number(b2[1])]++;
+  });
+
+  const maxMC = Math.max(...monthCycleCounts, 1);
+  const cycleTopMap = new Map<string, number>();
+  const cycleList =
+    cycle === "early" ? base.cycleComparison.earlyMonth.topDigits : base.cycleComparison.midMonth.topDigits;
+  cycleList.forEach((x) => cycleTopMap.set(x.digit, x.count));
+
+  const scoredDigits = base.digitStats
+    .map((stat) => {
+      const d = Number(stat.digit);
+      const mcNorm = monthCycleCounts[d] / maxMC;
+      const cycleBonus = cycleTopMap.has(stat.digit) ? 15 : 0;
+      // รวมคะแนนฐาน (70%) + สถิติตรงเดือน+รอบงวด (30%) + โบนัสเลขเด่นประจำรอบ
+      const combinedScore = Math.min(
+        99,
+        Math.round(stat.score * 0.65 + mcNorm * 35 + cycleBonus * 0.5)
+      );
+      return {
+        digit: stat.digit,
+        score: combinedScore,
+        monthCount: stat.seasonalCount,
+        cycleCount: monthCycleCounts[d],
+        totalCount: stat.back2Total,
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const topDigits = scoredDigits.slice(0, 4);
+  const pairCandidates: { num: string; score: number; reason: string }[] = [];
+
+  for (let i = 0; i < topDigits.length; i++) {
+    for (let j = i + 1; j < topDigits.length; j++) {
+      const a = topDigits[i];
+      const b = topDigits[j];
+      const avg = Math.round((a.score + b.score) / 2);
+      const num1 = `${a.digit}${b.digit}`;
+      const num2 = `${b.digit}${a.digit}`;
+      pairCandidates.push({
+        num: num1,
+        score: avg,
+        reason: `จับคู่เลขเด่น #${i + 1} (${a.digit}) + #${j + 1} (${b.digit})`,
+      });
+      if (pairCandidates.length < 6) {
+        pairCandidates.push({
+          num: num2,
+          score: Math.max(1, avg - 2),
+          reason: `เลขกลับคู่เด่น (${b.digit}${a.digit})`,
+        });
+      }
+    }
+  }
+
+  return {
+    targetMonthIndex,
+    targetMonthLabel: THAI_MONTHS[targetMonthIndex],
+    cycle,
+    cycleLabel: cycle === "early" ? "งวดวันที่ 1 (ต้นเดือน)" : "งวดวันที่ 16 (กลางเดือน)",
+    sampleDrawsCount: matchingMonthCycle.length,
+    topDigits,
+    suggestedPairs2D: pairCandidates.sort((a, b) => b.score - a.score).slice(0, 6),
+    historicalBack2InMonthCycle: matchingMonthCycle.slice(0, 6).map((d) => ({
+      label: d.label,
+      back2: d.back2,
+    })),
+  };
+}
+
 export function checkLotteryTicket(ticketRaw: string, draws: LotteryDraw[]): CheckResult {
   const ticket = ticketRaw.replace(/\D/g, "").slice(0, 6);
   if (ticket.length !== 6) {
