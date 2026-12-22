@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -15,35 +15,56 @@ import {
 import {
   AlertTriangle,
   BarChart3,
+  CalendarDays,
   CheckCircle2,
   Copy,
+  Download,
   Flame,
+  GitBranch,
   History,
   LayoutDashboard,
   Plus,
   RefreshCw,
   Search,
+  Sliders,
   Snowflake,
   Sparkles,
   Ticket,
   Trash2,
   TrendingUp,
+  Upload,
 } from "lucide-react";
 import { INITIAL_LOTTERY_DRAWS, LotteryDraw } from "@/data/lotteryData";
 import {
   analyzeLotteryDraws,
   checkLotteryTicket,
+  DEFAULT_WEIGHTS,
   generateSmartNumbers,
+  runBacktest,
+  ScoringWeights,
+  THAI_MONTHS,
 } from "@/lib/analytics";
 
-type TabKey = "overview" | "analytics" | "generator" | "history";
+type TabKey =
+  | "overview"
+  | "seasonal"
+  | "patterns"
+  | "analytics"
+  | "generator"
+  | "history";
 
-const STORAGE_KEY = "thai_lottery_draws_v1";
+const STORAGE_KEY = "thai_lottery_draws_v2";
 
 export default function LotteryDashboard() {
   const [draws, setDraws] = useState<LotteryDraw[]>(INITIAL_LOTTERY_DRAWS);
   const [activeTab, setActiveTab] = useState<TabKey>("overview");
   const [hydrated, setHydrated] = useState(false);
+
+  // Scoring weights & seasonal target month
+  const [weights, setWeights] = useState<ScoringWeights>(DEFAULT_WEIGHTS);
+  const [targetMonth, setTargetMonth] = useState<number>(11);
+  const [backtestWindow, setBacktestWindow] = useState<number>(12);
+  const [selectedTransitionDigit, setSelectedTransitionDigit] = useState<number>(5);
 
   // Generator states
   const [genDigits, setGenDigits] = useState<2 | 3>(2);
@@ -57,6 +78,8 @@ export default function LotteryDashboard() {
   // Checker & history states
   const [ticketInput, setTicketInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [importMessage, setImportMessage] = useState("");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Add draw form
   const [showAddForm, setShowAddForm] = useState(false);
@@ -69,6 +92,7 @@ export default function LotteryDashboard() {
   const [formError, setFormError] = useState("");
 
   useEffect(() => {
+    setTargetMonth(new Date().getMonth());
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
@@ -93,7 +117,15 @@ export default function LotteryDashboard() {
     }
   }, [draws, hydrated]);
 
-  const summary = useMemo(() => analyzeLotteryDraws(draws), [draws]);
+  const summary = useMemo(
+    () => analyzeLotteryDraws(draws, weights, targetMonth),
+    [draws, weights, targetMonth]
+  );
+
+  const backtest = useMemo(
+    () => runBacktest(draws, weights, 4, backtestWindow),
+    [draws, weights, backtestWindow]
+  );
 
   useEffect(() => {
     if (generatedNumbers.length === 0 && summary.topRecommendedDigits.length > 0) {
@@ -130,6 +162,24 @@ export default function LotteryDashboard() {
           d.back3.some((x) => x.includes(q))
       );
   }, [draws, searchQuery]);
+
+  const transitionData = useMemo(() => {
+    const row = summary.transitionMatrix[selectedTransitionDigit] ?? Array(10).fill(0);
+    return row.map((count, digit) => ({
+      digit: String(digit),
+      count,
+    }));
+  }, [summary.transitionMatrix, selectedTransitionDigit]);
+
+  const maxHeatmapValue = useMemo(() => {
+    let maxVal = 1;
+    for (const row of summary.monthlyHeatmap) {
+      for (const c of row.counts) {
+        if (c > maxVal) maxVal = c;
+      }
+    }
+    return maxVal;
+  }, [summary.monthlyHeatmap]);
 
   const toggleFavDigit = (digit: string) => {
     setFavDigits((prev) =>
@@ -217,6 +267,38 @@ export default function LotteryDashboard() {
 
   const handleResetData = () => {
     setDraws(INITIAL_LOTTERY_DRAWS);
+    setImportMessage("รีเซ็ตกลับเป็นข้อมูลเริ่มต้น 72 งวด (3 ปี) แล้ว");
+  };
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify(draws, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `thai-lottery-data-${draws.length}-draws.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as LotteryDraw[];
+        if (!Array.isArray(parsed) || parsed.length === 0 || !parsed[0].firstPrize || !parsed[0].back2) {
+          setImportMessage("ไฟล์ JSON ไม่ถูกต้องตามรูปแบบ LotteryDraw");
+          return;
+        }
+        setDraws(parsed);
+        setImportMessage(`นำเข้าข้อมูลสำเร็จทั้งหมด ${parsed.length} งวด`);
+      } catch {
+        setImportMessage("ไม่สามารถอ่านไฟล์ JSON ได้ กรุณาตรวจสอบไฟล์อีกครั้ง");
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = "";
   };
 
   const totalDigitsAnalyzed = summary.oddCount + summary.evenCount || 1;
@@ -227,10 +309,21 @@ export default function LotteryDashboard() {
 
   const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
     { key: "overview", label: "ภาพรวมสถิติ", icon: <LayoutDashboard className="w-4 h-4" /> },
+    { key: "seasonal", label: "รอบงวด & รายเดือน", icon: <CalendarDays className="w-4 h-4" /> },
+    { key: "patterns", label: "แพทเทิร์น & 3 ตัว", icon: <GitBranch className="w-4 h-4" /> },
     { key: "analytics", label: "วิเคราะห์เจาะลึก", icon: <BarChart3 className="w-4 h-4" /> },
     { key: "generator", label: "เลขเด่น & จัดชุด", icon: <Sparkles className="w-4 h-4" /> },
     { key: "history", label: "ตรวจสลาก & ประวัติ", icon: <History className="w-4 h-4" /> },
   ];
+
+  const getHeatColor = (count: number) => {
+    const ratio = count / maxHeatmapValue;
+    if (count === 0) return "bg-slate-900/60 text-slate-600";
+    if (ratio < 0.35) return "bg-emerald-950/80 text-emerald-300";
+    if (ratio < 0.65) return "bg-emerald-700/70 text-emerald-50";
+    if (ratio < 0.85) return "bg-amber-600/80 text-amber-50";
+    return "bg-amber-400 text-slate-950 font-semibold";
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6">
@@ -239,13 +332,13 @@ export default function LotteryDashboard() {
         <div className="space-y-1.5">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium">
             <TrendingUp className="w-3.5 h-3.5" />
-            Thai Lottery Analytics Studio
+            Thai Lottery Analytics Studio • v2.0
           </div>
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
             ระบบวิเคราะห์ลอตเตอรี่ไทย
           </h1>
           <p className="text-sm text-slate-400">
-            วิเคราะห์ความถี่ เลขออกบ่อย เลขค้างนาน คะแนนแนวโน้ม พร้อมเครื่องมือจัดชุดเลขและตรวจสลากย้อนหลัง
+            วิเคราะห์ย้อนหลัง {summary.totalDraws} งวด (3 ปี) ครบทั้งรอบงวด รายเดือน แพทเทิร์นเลขตาม สถิติ 3 ตัว และ Backtest
           </p>
         </div>
 
@@ -276,7 +369,7 @@ export default function LotteryDashboard() {
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
                 active
                   ? "bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20"
                   : "bg-slate-900/80 text-slate-300 border border-slate-800 hover:border-slate-700 hover:text-white"
@@ -289,15 +382,14 @@ export default function LotteryDashboard() {
         })}
       </nav>
 
-      {/* TAB: OVERVIEW */}
+      {/* TAB 1: OVERVIEW */}
       {activeTab === "overview" && (
         <div className="space-y-6">
-          {/* KPI Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
               <p className="text-xs text-slate-400">จำนวนงวดที่วิเคราะห์</p>
               <p className="mt-2 text-3xl font-semibold text-white">{summary.totalDraws}</p>
-              <p className="mt-1 text-xs text-emerald-400">อัปเดตข้อมูลล่าสุดพร้อมใช้</p>
+              <p className="mt-1 text-xs text-emerald-400">ฐานข้อมูล 3 ปีย้อนหลัง (ปรับเพิ่มได้)</p>
             </div>
 
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
@@ -341,15 +433,14 @@ export default function LotteryDashboard() {
             </div>
 
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-              <p className="text-xs text-slate-400">ผลรวมเฉลี่ยเลขท้าย 2 ตัว</p>
-              <p className="mt-2 text-3xl font-semibold text-emerald-400">{summary.averageSum}</p>
+              <p className="text-xs text-slate-400">Backtest Top-4 ({backtest.testedDraws} งวด)</p>
+              <p className="mt-2 text-3xl font-semibold text-emerald-400">{backtest.hitAnyRatePct}%</p>
               <p className="mt-1 text-xs text-slate-400">
-                เลขเบิ้ลทั้งหมด {summary.doubleCount} งวด
+                เข้าอย่างน้อย 1 ตัว ({backtest.hitAnyDigitCount}/{backtest.testedDraws} งวด)
               </p>
             </div>
           </div>
 
-          {/* Main Chart + Top Recommended */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
               <div className="flex items-center justify-between mb-4">
@@ -391,15 +482,20 @@ export default function LotteryDashboard() {
 
             <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-amber-400" />
-                  5 อันดับเลขคะแนนแนวโน้มสูงสุด
-                </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                    <Sparkles className="w-5 h-5 text-amber-400" />
+                    5 อันดับเลขเด่น
+                  </h2>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-amber-300">
+                    เดือน {THAI_MONTHS[targetMonth]}
+                  </span>
+                </div>
                 <p className="text-xs text-slate-400 mt-1">
-                  คำนวณจาก ความถี่รวม 40% + ระยะค้างออก 35% + โมเมนตัม 6 งวดล่าสุด 25%
+                  ความถี่ {weights.frequency}% • ค้าง {weights.overdue}% • โมเมนตัม {weights.momentum}% • รายเดือน {weights.seasonal}%
                 </p>
 
-                <div className="mt-5 space-y-3">
+                <div className="mt-4 space-y-2.5">
                   {summary.topRecommendedDigits.map((d, idx) => (
                     <div
                       key={d.digit}
@@ -413,7 +509,7 @@ export default function LotteryDashboard() {
                         <div>
                           <p className="text-sm font-medium text-white">ออก {d.back2Total} ครั้ง</p>
                           <p className="text-xs text-slate-400">
-                            ค้าง {d.overdueDraws} งวด • ล่าสุด {d.recentMomentum} ครั้ง
+                            ค้าง {d.overdueDraws} • เดือนนี้ {d.seasonalCount}
                           </p>
                         </div>
                       </div>
@@ -427,14 +523,350 @@ export default function LotteryDashboard() {
                 onClick={() => setActiveTab("generator")}
                 className="mt-5 w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-medium text-sm transition-colors cursor-pointer"
               >
-                นำเลขเด่นไปจัดชุดทันที
+                ปรับน้ำหนักคะแนน / จัดชุดเลข
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB: DEEP ANALYTICS */}
+      {/* TAB 2: SEASONAL & CYCLE */}
+      {activeTab === "seasonal" && (
+        <div className="space-y-6">
+          {/* Cycle Comparison */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-slate-900/80 border border-emerald-500/25 rounded-2xl p-5 sm:p-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-white">งวดต้นเดือน (วันที่ 1–2)</h2>
+                <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300">
+                  {summary.cycleComparison.earlyMonth.count} งวด
+                </span>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                  <p className="text-xs text-slate-400">ผลรวมเฉลี่ย</p>
+                  <p className="text-2xl font-semibold text-emerald-400 mt-1">
+                    {summary.cycleComparison.earlyMonth.avgSum}
+                  </p>
+                </div>
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                  <p className="text-xs text-slate-400">สัดส่วนเลขคี่</p>
+                  <p className="text-2xl font-semibold text-amber-300 mt-1">
+                    {summary.cycleComparison.earlyMonth.oddPct}%
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4">
+                <p className="text-xs text-slate-400 mb-2">เลขออกบ่อยในงวดต้นเดือน</p>
+                <div className="flex gap-2">
+                  {summary.cycleComparison.earlyMonth.topDigits.map((d) => (
+                    <div
+                      key={d.digit}
+                      className="flex-1 bg-slate-950/70 border border-slate-800 rounded-xl py-2 text-center"
+                    >
+                      <p className="text-lg font-semibold text-white">{d.digit}</p>
+                      <p className="text-[11px] text-slate-400">{d.count} ครั้ง</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/80 border border-amber-500/25 rounded-2xl p-5 sm:p-6">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-white">งวดกลางเดือน (วันที่ 16–17)</h2>
+                <span className="text-xs px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300">
+                  {summary.cycleComparison.midMonth.count} งวด
+                </span>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                  <p className="text-xs text-slate-400">ผลรวมเฉลี่ย</p>
+                  <p className="text-2xl font-semibold text-emerald-400 mt-1">
+                    {summary.cycleComparison.midMonth.avgSum}
+                  </p>
+                </div>
+                <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3">
+                  <p className="text-xs text-slate-400">สัดส่วนเลขคี่</p>
+                  <p className="text-2xl font-semibold text-amber-300 mt-1">
+                    {summary.cycleComparison.midMonth.oddPct}%
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4">
+                <p className="text-xs text-slate-400 mb-2">เลขออกบ่อยในงวดกลางเดือน</p>
+                <div className="flex gap-2">
+                  {summary.cycleComparison.midMonth.topDigits.map((d) => (
+                    <div
+                      key={d.digit}
+                      className="flex-1 bg-slate-950/70 border border-slate-800 rounded-xl py-2 text-center"
+                    >
+                      <p className="text-lg font-semibold text-white">{d.digit}</p>
+                      <p className="text-[11px] text-slate-400">{d.count} ครั้ง</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Monthly Heatmap */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Heatmap รายเดือน (ม.ค.–ธ.ค. × เลข 0–9)</h2>
+                <p className="text-xs text-slate-400">คลิกชื่อเดือนเพื่อตั้งเป็น &ldquo;เดือนเป้าหมาย&rdquo; สำหรับคำนวณคะแนนเลขเด่น</p>
+              </div>
+              <span className="text-xs text-amber-300">
+                เดือนเป้าหมายปัจจุบัน: <strong>{THAI_MONTHS[targetMonth]}</strong>
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-center border-separate border-spacing-1">
+                <thead>
+                  <tr className="text-slate-400">
+                    <th className="text-left px-2 py-1">เดือน (งวด)</th>
+                    {["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
+                      <th key={d} className="py-1 font-medium">
+                        {d}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.monthlyHeatmap.map((row) => {
+                    const isTarget = row.monthIndex === targetMonth;
+                    return (
+                      <tr key={row.monthIndex}>
+                        <td className="text-left pr-2">
+                          <button
+                            onClick={() => setTargetMonth(row.monthIndex)}
+                            className={`px-2 py-1.5 rounded-lg w-full text-left transition-colors cursor-pointer whitespace-nowrap ${
+                              isTarget
+                                ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold"
+                                : "hover:bg-slate-800 text-slate-300"
+                            }`}
+                          >
+                            {row.monthLabel} <span className="text-slate-500">({row.drawCount})</span>
+                          </button>
+                        </td>
+                        {row.counts.map((c, digitIdx) => (
+                          <td
+                            key={digitIdx}
+                            className={`rounded-lg py-2 px-1 transition-colors ${getHeatColor(c)}`}
+                          >
+                            {c}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Day of Week */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+            <h2 className="text-lg font-semibold text-white">สถิติตามวันในสัปดาห์ที่ออกรางวัล</h2>
+            <p className="text-xs text-slate-400 mt-1 mb-4">จำนวนงวดและผลรวมเฉลี่ยแยกตามวันอาทิตย์–เสาร์</p>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={summary.dayOfWeekStats} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="dayLabel" stroke="#94a3b8" />
+                  <YAxis stroke="#94a3b8" allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#0f172a",
+                      borderColor: "#334155",
+                      borderRadius: "12px",
+                    }}
+                  />
+                  <Legend />
+                  <Bar dataKey="count" name="จำนวนงวด" fill="#38bdf8" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="avgSum" name="ผลรวมเฉลี่ย" fill="#f59e0b" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PATTERNS & 3-DIGIT */}
+      {activeTab === "patterns" && (
+        <div className="space-y-6">
+          {/* Transition Matrix */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="text-lg font-semibold text-white">ตารางเลขตาม / เลขไหล (Transition Analysis)</h2>
+                <p className="text-xs text-slate-400">
+                  เมื่องวดก่อนหน้ามีเลขท้าย 2 ตัวที่เลือก งวดถัดไปตัวเลขใดมักจะตามมามากที่สุด
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Array.from({ length: 10 }, (_, d) => (
+                  <button
+                    key={d}
+                    onClick={() => setSelectedTransitionDigit(d)}
+                    className={`w-8 h-8 rounded-lg text-sm font-semibold cursor-pointer ${
+                      selectedTransitionDigit === d
+                        ? "bg-amber-500 text-slate-950"
+                        : "bg-slate-950 border border-slate-800 text-slate-300 hover:border-slate-600"
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={transitionData} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="digit" stroke="#94a3b8" />
+                  <YAxis stroke="#94a3b8" allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#0f172a",
+                      borderColor: "#334155",
+                      borderRadius: "12px",
+                    }}
+                  />
+                  <Bar
+                    dataKey="count"
+                    name={`จำนวนครั้งที่ตามหลังเลข ${selectedTransitionDigit}`}
+                    fill="#10b981"
+                    radius={[8, 8, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* 3-digit Front vs Back */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+            <h2 className="text-lg font-semibold text-white">ความถี่เลขหน้า 3 ตัว vs เลขท้าย 3 ตัว</h2>
+            <p className="text-xs text-slate-400 mt-1 mb-4">เปรียบเทียบการออกของเลข 0–9 ในกลุ่มรางวัล 3 ตัว</p>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={summary.digitStats} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                  <XAxis dataKey="digit" stroke="#94a3b8" />
+                  <YAxis stroke="#94a3b8" allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: "#0f172a",
+                      borderColor: "#334155",
+                      borderRadius: "12px",
+                    }}
+                  />
+                  <Legend />
+                  <Bar dataKey="front3Total" name="เลขหน้า 3 ตัว" fill="#38bdf8" radius={[6, 6, 0, 0]} />
+                  <Bar dataKey="back3Total" name="เลขท้าย 3 ตัว" fill="#a78bfa" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Patterns + Average Gap Table */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+              <h3 className="text-base font-semibold text-white">แพทเทิร์นเลขท้าย 2 ตัว</h3>
+
+              <div>
+                <p className="text-xs text-slate-400 mb-2">เลขเบิ้ลล่าสุด ({summary.doubleCount} งวดทั้งหมด)</p>
+                <div className="flex flex-wrap gap-2">
+                  {summary.patterns.doubleDraws.map((item, i) => (
+                    <span
+                      key={`${item.label}-${i}`}
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-medium"
+                    >
+                      {item.back2} ({item.label})
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-400 mb-2">เลขเรียง / พี่น้องล่าสุด</p>
+                <div className="flex flex-wrap gap-2">
+                  {summary.patterns.sequentialDraws.map((item, i) => (
+                    <span
+                      key={`${item.label}-${i}`}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium"
+                    >
+                      {item.back2} ({item.label})
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="text-xs text-slate-400 mb-2">คู่เลขกลับที่ออกบ่อยสุด</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {summary.patterns.reversedPairs.map((rp) => (
+                    <div
+                      key={rp.pair}
+                      className="bg-slate-950/70 border border-slate-800 rounded-xl p-2.5 text-center"
+                    >
+                      <p className="text-xs font-semibold text-white">{rp.pair}</p>
+                      <p className="text-[11px] text-slate-400">{rp.count} ครั้ง</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+              <h3 className="text-base font-semibold text-white mb-1">ระยะห่างเฉลี่ย vs ค้างปัจจุบัน</h3>
+              <p className="text-xs text-slate-400 mb-3">ค่า Ratio &gt; 1.0 หมายถึงค้างออกเกินค่าเฉลี่ยของตัวเอง</p>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="text-slate-400 border-b border-slate-800">
+                    <tr>
+                      <th className="py-2">เลข</th>
+                      <th className="py-2">เฉลี่ย (งวด/ครั้ง)</th>
+                      <th className="py-2">ค้างล่าสุด</th>
+                      <th className="py-2 text-right">อัตราส่วน (Ratio)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {summary.digitStats
+                      .slice()
+                      .sort((a, b) => b.gapRatio - a.gapRatio)
+                      .map((d) => (
+                        <tr key={d.digit}>
+                          <td className="py-2 font-semibold text-white">{d.digit}</td>
+                          <td className="py-2 text-slate-300">{d.averageGap} งวด</td>
+                          <td className="py-2 text-slate-300">{d.overdueDraws} งวด</td>
+                          <td className="py-2 text-right">
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-medium ${
+                                d.gapRatio >= 1.2
+                                  ? "bg-amber-500/20 text-amber-300"
+                                  : d.gapRatio >= 1.0
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-slate-800 text-slate-400"
+                              }`}
+                            >
+                              {d.gapRatio}x
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: DEEP ANALYTICS */}
       {activeTab === "analytics" && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -551,7 +983,7 @@ export default function LotteryDashboard() {
                             }}
                           />
                         </div>
-                        <span className="text-xs text-slate-400 w-10 text-right">{d.firstPrizeTotal} ครั้ง</span>
+                        <span className="text-xs text-slate-400 w-12 text-right">{d.firstPrizeTotal} ครั้ง</span>
                       </div>
                     </div>
                   ))}
@@ -561,144 +993,239 @@ export default function LotteryDashboard() {
         </div>
       )}
 
-      {/* TAB: GENERATOR */}
+      {/* TAB 5: GENERATOR, CUSTOM WEIGHTS & BACKTEST */}
       {activeTab === "generator" && (
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-          <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
-            <div>
-              <h2 className="text-lg font-semibold text-white">ตั้งค่าเงื่อนไขการจัดชุดเลข</h2>
-              <p className="text-xs text-slate-400 mt-1">เลือกเลขเด่นที่สนใจ ระบบจะเพิ่มน้ำหนักการสุ่มให้เหมาะกับแนวทางของคุณ</p>
+        <div className="space-y-6">
+          {/* Custom Weights + Backtest */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Sliders className="w-5 h-5 text-emerald-400" />
+                  ปรับน้ำหนักสูตรคะแนนเอง
+                </h2>
+                <button
+                  onClick={() => setWeights(DEFAULT_WEIGHTS)}
+                  className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                >
+                  คืนค่าเริ่มต้น
+                </button>
+              </div>
+
+              {(
+                [
+                  { key: "frequency", label: "ความถี่รวมย้อนหลัง", color: "accent-emerald-500" },
+                  { key: "overdue", label: "ระยะค้างออก (Overdue)", color: "accent-sky-400" },
+                  { key: "momentum", label: "โมเมนตัม 6 งวดล่าสุด", color: "accent-amber-400" },
+                  { key: "seasonal", label: `สถิติประจำเดือน (${THAI_MONTHS[targetMonth]})`, color: "accent-purple-400" },
+                ] as const
+              ).map((item) => (
+                <div key={item.key} className="space-y-1">
+                  <div className="flex justify-between text-xs text-slate-300">
+                    <span>{item.label}</span>
+                    <span className="font-semibold text-white">{weights[item.key]}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={weights[item.key]}
+                    onChange={(e) =>
+                      setWeights((prev) => ({ ...prev, [item.key]: Number(e.target.value) }))
+                    }
+                    className={`w-full ${item.color}`}
+                  />
+                </div>
+              ))}
             </div>
 
-            <div>
-              <label className="text-xs text-slate-400 block mb-2">ประเภทชุดตัวเลข</label>
-              <div className="grid grid-cols-2 gap-2">
-                {([2, 3] as const).map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => setGenDigits(d)}
-                    className={`py-2 rounded-xl text-sm font-medium border cursor-pointer ${
-                      genDigits === d
-                        ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
-                        : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white"
-                    }`}
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold text-white">ทดสอบย้อนหลัง (Backtest Top-4)</h2>
+                <select
+                  value={backtestWindow}
+                  onChange={(e) => setBacktestWindow(Number(e.target.value))}
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white"
+                >
+                  <option value={12}>12 งวดล่าสุด</option>
+                  <option value={24}>24 งวดล่าสุด</option>
+                  <option value={36}>36 งวดล่าสุด</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                  <p className="text-xs text-slate-400">เข้าอย่างน้อย 1 ตัว</p>
+                  <p className="text-2xl font-semibold text-emerald-400 mt-1">{backtest.hitAnyRatePct}%</p>
+                  <p className="text-[11px] text-slate-500">
+                    {backtest.hitAnyDigitCount}/{backtest.testedDraws} งวด
+                  </p>
+                </div>
+                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                  <p className="text-xs text-slate-400">เข้าครบทั้ง 2 ตัว</p>
+                  <p className="text-2xl font-semibold text-amber-300 mt-1">{backtest.hitBothRatePct}%</p>
+                  <p className="text-[11px] text-slate-500">
+                    {backtest.hitBothDigitsCount}/{backtest.testedDraws} งวด
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                {backtest.recentLogs.map((log) => (
+                  <div
+                    key={log.label}
+                    className="flex items-center justify-between text-xs bg-slate-950/60 border border-slate-800/80 rounded-lg px-3 py-1.5"
                   >
-                    {d} ตัว
-                  </button>
+                    <span className="text-slate-300">{log.label}</span>
+                    <span className="text-slate-400">
+                      เด่น [{log.predicted.join(",")}] • ออก <strong className="text-white">{log.actual}</strong>
+                    </span>
+                    <span className={log.hits > 0 ? "text-emerald-400 font-medium" : "text-slate-500"}>
+                      {log.hits > 0 ? `เข้า ${log.hits} ตัว` : "ไม่เข้า"}
+                    </span>
+                  </div>
                 ))}
               </div>
             </div>
-
-            <div>
-              <label className="text-xs text-slate-400 block mb-2">จำนวนชุดที่ต้องการ: {genCount} ชุด</label>
-              <input
-                type="range"
-                min={3}
-                max={12}
-                value={genCount}
-                onChange={(e) => setGenCount(Number(e.target.value))}
-                className="w-full accent-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs text-slate-400 block mb-2">เลือกเลขเด่นบังคับน้ำหนัก (0–9)</label>
-              <div className="grid grid-cols-5 gap-2">
-                {["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => {
-                  const selected = favDigits.includes(d);
-                  return (
-                    <button
-                      key={d}
-                      onClick={() => toggleFavDigit(d)}
-                      className={`h-10 rounded-xl font-semibold text-sm border transition-all cursor-pointer ${
-                        selected
-                          ? "bg-amber-500 text-slate-950 border-amber-400"
-                          : "bg-slate-950/60 text-slate-300 border-slate-800 hover:border-slate-600"
-                      }`}
-                    >
-                      {d}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs text-slate-400 block mb-2">เงื่อนไขคู่–คี่</label>
-              <select
-                value={parity}
-                onChange={(e) => setParity(e.target.value as "any" | "mixed" | "odd" | "even")}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
-              >
-                <option value="mixed">ผสมคู่และคี่ (สมดุล)</option>
-                <option value="any">ไม่จำกัด</option>
-                <option value="odd">คี่ล้วน</option>
-                <option value="even">คู่ล้วน</option>
-              </select>
-            </div>
-
-            <label className="flex items-center gap-2.5 text-sm text-slate-300 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={avoidDouble}
-                onChange={(e) => setAvoidDouble(e.target.checked)}
-                className="w-4 h-4 accent-emerald-500 rounded"
-              />
-              ไม่เอาเลขซ้ำ / เลขเบิ้ล
-            </label>
-
-            <button
-              onClick={handleGenerate}
-              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
-            >
-              <RefreshCw className="w-4 h-4" />
-              สร้างชุดตัวเลขใหม่
-            </button>
           </div>
 
-          <div className="lg:col-span-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col">
-            <div className="flex items-center justify-between gap-3 mb-5">
+          {/* Generator */}
+          <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+            <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
               <div>
-                <h2 className="text-lg font-semibold text-white">ชุดตัวเลขแนวทาง ({genDigits} ตัว)</h2>
-                <p className="text-xs text-slate-400">
-                  ใช้เลขเด่น: {favDigits.length > 0 ? favDigits.join(", ") : "ทุกตัวเลขเท่ากัน"}
-                </p>
+                <h2 className="text-lg font-semibold text-white">ตั้งค่าเงื่อนไขการจัดชุดเลข</h2>
+                <p className="text-xs text-slate-400 mt-1">เลือกเลขเด่นที่สนใจ ระบบจะเพิ่มน้ำหนักการสุ่มให้เหมาะกับแนวทางของคุณ</p>
               </div>
+
+              <div>
+                <label className="text-xs text-slate-400 block mb-2">ประเภทชุดตัวเลข</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {([2, 3] as const).map((d) => (
+                    <button
+                      key={d}
+                      onClick={() => setGenDigits(d)}
+                      className={`py-2 rounded-xl text-sm font-medium border cursor-pointer ${
+                        genDigits === d
+                          ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+                          : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {d} ตัว
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-400 block mb-2">จำนวนชุดที่ต้องการ: {genCount} ชุด</label>
+                <input
+                  type="range"
+                  min={3}
+                  max={12}
+                  value={genCount}
+                  onChange={(e) => setGenCount(Number(e.target.value))}
+                  className="w-full accent-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-400 block mb-2">เลือกเลขเด่นบังคับน้ำหนัก (0–9)</label>
+                <div className="grid grid-cols-5 gap-2">
+                  {["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => {
+                    const selected = favDigits.includes(d);
+                    return (
+                      <button
+                        key={d}
+                        onClick={() => toggleFavDigit(d)}
+                        className={`h-10 rounded-xl font-semibold text-sm border transition-all cursor-pointer ${
+                          selected
+                            ? "bg-amber-500 text-slate-950 border-amber-400"
+                            : "bg-slate-950/60 text-slate-300 border-slate-800 hover:border-slate-600"
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-400 block mb-2">เงื่อนไขคู่–คี่</label>
+                <select
+                  value={parity}
+                  onChange={(e) => setParity(e.target.value as "any" | "mixed" | "odd" | "even")}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="mixed">ผสมคู่และคี่ (สมดุล)</option>
+                  <option value="any">ไม่จำกัด</option>
+                  <option value="odd">คี่ล้วน</option>
+                  <option value="even">คู่ล้วน</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2.5 text-sm text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={avoidDouble}
+                  onChange={(e) => setAvoidDouble(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-500 rounded"
+                />
+                ไม่เอาเลขซ้ำ / เลขเบิ้ล
+              </label>
+
               <button
-                onClick={handleCopyAll}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer"
+                onClick={handleGenerate}
+                className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
               >
-                {copied ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                {copied ? "คัดลอกแล้ว" : "คัดลอกทั้งหมด"}
+                <RefreshCw className="w-4 h-4" />
+                สร้างชุดตัวเลขใหม่
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 flex-1 content-start">
-              {generatedNumbers.map((num, i) => (
-                <div
-                  key={`${num}-${i}`}
-                  className="bg-gradient-to-br from-slate-950 to-slate-900 border border-amber-500/30 rounded-2xl p-5 text-center shadow-inner"
-                >
-                  <p className="text-xs text-slate-500 mb-1">ชุดที่ {i + 1}</p>
-                  <p className="text-3xl font-semibold tracking-[0.2em] text-amber-300">{num}</p>
+            <div className="lg:col-span-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col">
+              <div className="flex items-center justify-between gap-3 mb-5">
+                <div>
+                  <h2 className="text-lg font-semibold text-white">ชุดตัวเลขแนวทาง ({genDigits} ตัว)</h2>
+                  <p className="text-xs text-slate-400">
+                    ใช้เลขเด่น: {favDigits.length > 0 ? favDigits.join(", ") : "ทุกตัวเลขเท่ากัน"}
+                  </p>
                 </div>
-              ))}
+                <button
+                  onClick={handleCopyAll}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer"
+                >
+                  {copied ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  {copied ? "คัดลอกแล้ว" : "คัดลอกทั้งหมด"}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 flex-1 content-start">
+                {generatedNumbers.map((num, i) => (
+                  <div
+                    key={`${num}-${i}`}
+                    className="bg-gradient-to-br from-slate-950 to-slate-900 border border-amber-500/30 rounded-2xl p-5 text-center shadow-inner"
+                  >
+                    <p className="text-xs text-slate-500 mb-1">ชุดที่ {i + 1}</p>
+                    <p className="text-3xl font-semibold tracking-[0.2em] text-amber-300">{num}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* TAB: HISTORY & CHECKER */}
+      {/* TAB 6: HISTORY & CHECKER */}
       {activeTab === "history" && (
         <div className="space-y-6">
-          {/* Ticket Checker */}
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
             <h2 className="text-lg font-semibold text-white flex items-center gap-2">
               <Ticket className="w-5 h-5 text-emerald-400" />
               ตรวจสลากกินแบ่งรัฐบาล (6 หลัก)
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              กรอกเลขสลาก 6 หลักเพื่อตรวจสอบว่าเคยถูกรางวัลที่ 1, เลขหน้า 3 ตัว, เลขท้าย 3 ตัว หรือเลขท้าย 2 ตัว ในฐานข้อมูลหรือไม่
+              กรอกเลขสลาก 6 หลักเพื่อตรวจสอบว่าเคยถูกรางวัลที่ 1, เลขหน้า 3 ตัว, เลขท้าย 3 ตัว หรือเลขท้าย 2 ตัว ใน {summary.totalDraws} งวดล่าสุดหรือไม่
             </p>
 
             <div className="mt-4 flex flex-col sm:flex-row gap-3">
@@ -736,9 +1263,8 @@ export default function LotteryDashboard() {
             )}
           </div>
 
-          {/* History Controls */}
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="relative flex-1 max-w-sm">
                 <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -750,22 +1276,49 @@ export default function LotteryDashboard() {
                 />
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setShowAddForm((v) => !v)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-medium cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-medium cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   เพิ่มงวดใหม่
                 </button>
                 <button
-                  onClick={handleResetData}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium cursor-pointer"
+                  onClick={handleExportJson}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer"
                 >
-                  รีเซ็ตข้อมูลเริ่มต้น
+                  <Download className="w-3.5 h-3.5" />
+                  Export JSON
+                </button>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Import JSON
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/json"
+                  onChange={handleImportJson}
+                  className="hidden"
+                />
+                <button
+                  onClick={handleResetData}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium cursor-pointer"
+                >
+                  รีเซ็ต 72 งวด
                 </button>
               </div>
             </div>
+
+            {importMessage && (
+              <p className="text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2">
+                {importMessage}
+              </p>
+            )}
 
             {showAddForm && (
               <form
@@ -840,9 +1393,9 @@ export default function LotteryDashboard() {
               </form>
             )}
 
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
               <table className="w-full text-sm text-left">
-                <thead className="text-xs text-slate-400 border-b border-slate-800">
+                <thead className="text-xs text-slate-400 border-b border-slate-800 sticky top-0 bg-slate-900">
                   <tr>
                     <th className="py-3 px-3">งวดวันที่</th>
                     <th className="py-3 px-3">รางวัลที่ 1</th>
@@ -887,7 +1440,7 @@ export default function LotteryDashboard() {
         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
         <p>
           <span className="text-slate-200 font-medium">หมายเหตุ:</span> ระบบนี้จัดทำขึ้นเพื่อการศึกษาและวิเคราะห์ข้อมูลสถิติเท่านั้น
-          ข้อมูลเริ่มต้นเป็นชุดข้อมูลตัวอย่างย้อนหลัง 24 งวด (ผู้ใช้สามารถเพิ่ม/แก้ไขงวดจริงได้จากแท็บตรวจสลาก &amp; ประวัติ)
+          ข้อมูลเริ่มต้นเป็นชุดข้อมูลตัวอย่างย้อนหลัง 72 งวด (3 ปี) ผู้ใช้สามารถนำเข้า/ส่งออกไฟล์ JSON หรือเพิ่มงวดจริงได้จากแท็บตรวจสลาก &amp; ประวัติ
           ผลการออกรางวัลสลากกินแบ่งรัฐบาลเป็นเหตุการณ์สุ่ม ไม่สามารถรับประกันผลลัพธ์ในอนาคตได้ โปรดใช้วิจารณญาณในการตัดสินใจ
         </p>
       </footer>

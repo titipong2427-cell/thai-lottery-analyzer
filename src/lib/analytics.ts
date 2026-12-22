@@ -1,14 +1,83 @@
 import { LotteryDraw } from "@/data/lotteryData";
 
+export interface ScoringWeights {
+  frequency: number; // % ความถี่รวม
+  overdue: number; // % ระยะค้างออก
+  momentum: number; // % โมเมนตัมระยะสั้น (6 งวดล่าสุด)
+  seasonal: number; // % สถิติประจำเดือนที่กำลังวิเคราะห์
+}
+
+export const DEFAULT_WEIGHTS: ScoringWeights = {
+  frequency: 35,
+  overdue: 25,
+  momentum: 20,
+  seasonal: 20,
+};
+
 export interface DigitStat {
   digit: string;
   back2Total: number;
   back2Tens: number;
   back2Ones: number;
   firstPrizeTotal: number;
-  overdueDraws: number; // จำนวนงวดที่ไม่ออกในเลขท้าย 2 ตัว
-  recentMomentum: number; // ความถี่ใน 6 งวดล่าสุด (เลขท้าย 2 ตัว)
-  score: number; // คะแนนแนวโน้มรวม 0-100
+  front3Total: number;
+  back3Total: number;
+  overdueDraws: number;
+  averageGap: number; // ค่าเฉลี่ยจำนวนงวดต่อการออก 1 ครั้ง
+  gapRatio: number; // ค้างปัจจุบัน / ค่าเฉลี่ย (>1.0 = เกินค่าเฉลี่ย)
+  recentMomentum: number;
+  seasonalCount: number;
+  score: number;
+}
+
+export interface CycleComparison {
+  earlyMonth: {
+    count: number;
+    avgSum: number;
+    oddPct: number;
+    topDigits: { digit: string; count: number }[];
+  };
+  midMonth: {
+    count: number;
+    avgSum: number;
+    oddPct: number;
+    topDigits: { digit: string; count: number }[];
+  };
+}
+
+export interface MonthlyHeatmapRow {
+  monthIndex: number; // 0..11
+  monthLabel: string;
+  drawCount: number;
+  counts: number[]; // length 10 (digits 0-9)
+}
+
+export interface DayOfWeekStat {
+  dayIndex: number;
+  dayLabel: string;
+  count: number;
+  avgSum: number;
+}
+
+export interface PatternSummary {
+  doubleDraws: { label: string; back2: string }[];
+  sequentialDraws: { label: string; back2: string }[];
+  reversedPairs: { pair: string; count: number }[];
+}
+
+export interface BacktestResult {
+  testedDraws: number;
+  topK: number;
+  hitAnyDigitCount: number; // มีเลขเด่นอย่างน้อย 1 ตัวในเลขท้าย 2 ตัว
+  hitBothDigitsCount: number; // เลขท้าย 2 ตัวทั้งคู่มาจากเลขเด่น
+  hitAnyRatePct: number;
+  hitBothRatePct: number;
+  recentLogs: {
+    label: string;
+    actual: string;
+    predicted: string[];
+    hits: number;
+  }[];
 }
 
 export interface AnalyticsSummary {
@@ -20,12 +89,17 @@ export interface AnalyticsSummary {
   topRecommendedDigits: DigitStat[];
   oddCount: number;
   evenCount: number;
-  highCount: number; // 5-9
-  lowCount: number; // 0-4
+  highCount: number;
+  lowCount: number;
   averageSum: number;
   sumDistribution: { range: string; count: number }[];
   back2Pairs: { num: string; count: number }[];
   doubleCount: number;
+  cycleComparison: CycleComparison;
+  monthlyHeatmap: MonthlyHeatmapRow[];
+  dayOfWeekStats: DayOfWeekStat[];
+  transitionMatrix: number[][]; // [prevDigit][nextDigit]
+  patterns: PatternSummary;
 }
 
 export interface CheckResult {
@@ -37,17 +111,65 @@ export interface CheckResult {
   }[];
 }
 
-export function analyzeLotteryDraws(draws: LotteryDraw[]): AnalyticsSummary {
+export const THAI_MONTHS = [
+  "ม.ค.",
+  "ก.พ.",
+  "มี.ค.",
+  "เม.ย.",
+  "พ.ค.",
+  "มิ.ย.",
+  "ก.ค.",
+  "ส.ค.",
+  "ก.ย.",
+  "ต.ค.",
+  "พ.ย.",
+  "ธ.ค.",
+];
+
+export const THAI_DAYS = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
+
+function computeScore(
+  freqNorm: number,
+  overdueNorm: number,
+  momentumNorm: number,
+  seasonalNorm: number,
+  weights: ScoringWeights
+): number {
+  const totalW = weights.frequency + weights.overdue + weights.momentum + weights.seasonal || 1;
+  const raw =
+    (freqNorm * weights.frequency +
+      overdueNorm * weights.overdue +
+      momentumNorm * weights.momentum +
+      seasonalNorm * weights.seasonal) /
+    totalW;
+  return Math.round(raw * 100);
+}
+
+export function analyzeLotteryDraws(
+  draws: LotteryDraw[],
+  weights: ScoringWeights = DEFAULT_WEIGHTS,
+  targetMonthIndex?: number
+): AnalyticsSummary {
   const sorted = [...draws].sort((a, b) => b.date.localeCompare(a.date));
   const totalDraws = sorted.length;
   const latestDraw = sorted[0] ?? null;
+
+  const activeMonth =
+    targetMonthIndex !== undefined
+      ? targetMonthIndex
+      : latestDraw
+      ? new Date(latestDraw.date).getMonth()
+      : new Date().getMonth();
 
   const back2Total = Array(10).fill(0);
   const back2Tens = Array(10).fill(0);
   const back2Ones = Array(10).fill(0);
   const firstPrizeTotal = Array(10).fill(0);
+  const front3Total = Array(10).fill(0);
+  const back3Total = Array(10).fill(0);
   const recentMomentum = Array(10).fill(0);
   const lastSeenIndex = Array(10).fill(totalDraws);
+  const seasonalCounts = Array(10).fill(0);
 
   let oddCount = 0;
   let evenCount = 0;
@@ -66,10 +188,43 @@ export function analyzeLotteryDraws(draws: LotteryDraw[]): AnalyticsSummary {
 
   const pairMap = new Map<string, number>();
 
+  // Cycle tracking (1-10 = ต้นเดือน, 11-31 = กลางเดือน)
+  const earlyDigits = Array(10).fill(0);
+  const midDigits = Array(10).fill(0);
+  let earlyCount = 0;
+  let earlySum = 0;
+  let earlyOdd = 0;
+  let midCount = 0;
+  let midSum = 0;
+  let midOdd = 0;
+
+  // Monthly heatmap
+  const monthlyHeatmap: MonthlyHeatmapRow[] = THAI_MONTHS.map((label, idx) => ({
+    monthIndex: idx,
+    monthLabel: label,
+    drawCount: 0,
+    counts: Array(10).fill(0),
+  }));
+
+  // Day of week
+  const dowCounts = Array(7).fill(0);
+  const dowSums = Array(7).fill(0);
+
+  // Patterns
+  const doubleDraws: { label: string; back2: string }[] = [];
+  const sequentialDraws: { label: string; back2: string }[] = [];
+  const reversedPairMap = new Map<string, number>();
+
   sorted.forEach((draw, idx) => {
+    const dt = new Date(draw.date);
+    const dayOfMonth = dt.getDate();
+    const monthIdx = dt.getMonth();
+    const dowIdx = dt.getDay();
+
     const b2 = draw.back2.padStart(2, "0");
     const d1 = Number(b2[0]);
     const d2 = Number(b2[1]);
+    const sum = d1 + d2;
 
     back2Tens[d1]++;
     back2Ones[d2]++;
@@ -84,7 +239,45 @@ export function analyzeLotteryDraws(draws: LotteryDraw[]): AnalyticsSummary {
       recentMomentum[d2]++;
     }
 
-    if (d1 === d2) doubleCount++;
+    if (monthIdx === activeMonth) {
+      seasonalCounts[d1]++;
+      seasonalCounts[d2]++;
+    }
+
+    monthlyHeatmap[monthIdx].drawCount++;
+    monthlyHeatmap[monthIdx].counts[d1]++;
+    monthlyHeatmap[monthIdx].counts[d2]++;
+
+    dowCounts[dowIdx]++;
+    dowSums[dowIdx] += sum;
+
+    if (dayOfMonth <= 10) {
+      earlyCount++;
+      earlySum += sum;
+      earlyDigits[d1]++;
+      earlyDigits[d2]++;
+      if (d1 % 2 === 1) earlyOdd++;
+      if (d2 % 2 === 1) earlyOdd++;
+    } else {
+      midCount++;
+      midSum += sum;
+      midDigits[d1]++;
+      midDigits[d2]++;
+      if (d1 % 2 === 1) midOdd++;
+      if (d2 % 2 === 1) midOdd++;
+    }
+
+    if (d1 === d2) {
+      doubleCount++;
+      doubleDraws.push({ label: draw.label, back2: b2 });
+    }
+    if (Math.abs(d1 - d2) === 1) {
+      sequentialDraws.push({ label: draw.label, back2: b2 });
+    }
+    if (d1 !== d2) {
+      const canonical = d1 < d2 ? `${d1}${d2}` : `${d2}${d1}`;
+      reversedPairMap.set(canonical, (reversedPairMap.get(canonical) ?? 0) + 1);
+    }
 
     [d1, d2].forEach((d) => {
       if (d % 2 === 0) evenCount++;
@@ -93,7 +286,6 @@ export function analyzeLotteryDraws(draws: LotteryDraw[]): AnalyticsSummary {
       else lowCount++;
     });
 
-    const sum = d1 + d2;
     totalSum += sum;
     const bucket = sumBuckets.find((b) => sum >= b.min && sum <= b.max);
     if (bucket) bucket.count++;
@@ -104,19 +296,63 @@ export function analyzeLotteryDraws(draws: LotteryDraw[]): AnalyticsSummary {
       const n = Number(ch);
       if (!Number.isNaN(n)) firstPrizeTotal[n]++;
     }
+    for (const f3 of draw.front3) {
+      for (const ch of f3) {
+        const n = Number(ch);
+        if (!Number.isNaN(n)) front3Total[n]++;
+      }
+    }
+    for (const b3 of draw.back3) {
+      for (const ch of b3) {
+        const n = Number(ch);
+        if (!Number.isNaN(n)) back3Total[n]++;
+      }
+    }
+  });
+
+  // Transition matrix (chronological order: old -> new)
+  const chrono = [...sorted].reverse();
+  const transitionMatrix: number[][] = Array.from({ length: 10 }, () => Array(10).fill(0));
+  for (let i = 0; i < chrono.length - 1; i++) {
+    const prevDigits = Array.from(new Set(chrono[i].back2.padStart(2, "0").split("").map(Number)));
+    const nextDigits = chrono[i + 1].back2.padStart(2, "0").split("").map(Number);
+    for (const p of prevDigits) {
+      for (const n of nextDigits) {
+        transitionMatrix[p][n]++;
+      }
+    }
+  }
+
+  // Average gaps per digit
+  const avgGaps = Array.from({ length: 10 }, (_, digit) => {
+    const indices: number[] = [];
+    sorted.forEach((d, idx) => {
+      if (d.back2.padStart(2, "0").includes(String(digit))) {
+        indices.push(idx);
+      }
+    });
+    if (indices.length < 2) return totalDraws > 0 ? Number((totalDraws / Math.max(indices.length, 1)).toFixed(1)) : 0;
+    let gapSum = 0;
+    for (let i = 0; i < indices.length - 1; i++) {
+      gapSum += indices[i + 1] - indices[i];
+    }
+    return Number((gapSum / (indices.length - 1)).toFixed(1));
   });
 
   const maxBack2 = Math.max(...back2Total, 1);
   const maxOverdue = Math.max(...lastSeenIndex, 1);
   const maxMomentum = Math.max(...recentMomentum, 1);
+  const maxSeasonal = Math.max(...seasonalCounts, 1);
 
   const digitStats: DigitStat[] = Array.from({ length: 10 }, (_, d) => {
     const freqNorm = back2Total[d] / maxBack2;
     const overdueNorm = lastSeenIndex[d] / maxOverdue;
     const momentumNorm = recentMomentum[d] / maxMomentum;
+    const seasonalNorm = seasonalCounts[d] / maxSeasonal;
 
-    // น้ำหนักคะแนน: ความถี่รวม 40% + ระยะค้างออก 35% + โมเมนตัมระยะสั้น 25%
-    const score = Math.round((freqNorm * 0.4 + overdueNorm * 0.35 + momentumNorm * 0.25) * 100);
+    const score = computeScore(freqNorm, overdueNorm, momentumNorm, seasonalNorm, weights);
+    const averageGap = avgGaps[d] || 1;
+    const gapRatio = Number((lastSeenIndex[d] / averageGap).toFixed(2));
 
     return {
       digit: String(d),
@@ -124,8 +360,13 @@ export function analyzeLotteryDraws(draws: LotteryDraw[]): AnalyticsSummary {
       back2Tens: back2Tens[d],
       back2Ones: back2Ones[d],
       firstPrizeTotal: firstPrizeTotal[d],
+      front3Total: front3Total[d],
+      back3Total: back3Total[d],
       overdueDraws: lastSeenIndex[d],
+      averageGap,
+      gapRatio,
       recentMomentum: recentMomentum[d],
+      seasonalCount: seasonalCounts[d],
       score,
     };
   });
@@ -138,6 +379,39 @@ export function analyzeLotteryDraws(draws: LotteryDraw[]): AnalyticsSummary {
     .map(([num, count]) => ({ num, count }))
     .sort((a, b) => b.count - a.count || a.num.localeCompare(b.num))
     .slice(0, 8);
+
+  const reversedPairs = Array.from(reversedPairMap.entries())
+    .map(([pair, count]) => ({ pair: `${pair[0]}${pair[1]} / ${pair[1]}${pair[0]}`, count }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+
+  const cycleComparison: CycleComparison = {
+    earlyMonth: {
+      count: earlyCount,
+      avgSum: earlyCount > 0 ? Number((earlySum / earlyCount).toFixed(1)) : 0,
+      oddPct: earlyCount > 0 ? Math.round((earlyOdd / (earlyCount * 2)) * 100) : 50,
+      topDigits: earlyDigits
+        .map((count, d) => ({ digit: String(d), count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 4),
+    },
+    midMonth: {
+      count: midCount,
+      avgSum: midCount > 0 ? Number((midSum / midCount).toFixed(1)) : 0,
+      oddPct: midCount > 0 ? Math.round((midOdd / (midCount * 2)) * 100) : 50,
+      topDigits: midDigits
+        .map((count, d) => ({ digit: String(d), count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 4),
+    },
+  };
+
+  const dayOfWeekStats: DayOfWeekStat[] = THAI_DAYS.map((dayLabel, dayIndex) => ({
+    dayIndex,
+    dayLabel,
+    count: dowCounts[dayIndex],
+    avgSum: dowCounts[dayIndex] > 0 ? Number((dowSums[dayIndex] / dowCounts[dayIndex]).toFixed(1)) : 0,
+  }));
 
   return {
     totalDraws,
@@ -154,6 +428,65 @@ export function analyzeLotteryDraws(draws: LotteryDraw[]): AnalyticsSummary {
     sumDistribution: sumBuckets.map(({ range, count }) => ({ range, count })),
     back2Pairs,
     doubleCount,
+    cycleComparison,
+    monthlyHeatmap,
+    dayOfWeekStats,
+    transitionMatrix,
+    patterns: {
+      doubleDraws: doubleDraws.slice(0, 8),
+      sequentialDraws: sequentialDraws.slice(0, 8),
+      reversedPairs,
+    },
+  };
+}
+
+export function runBacktest(
+  draws: LotteryDraw[],
+  weights: ScoringWeights,
+  topK: number = 4,
+  testWindow: number = 12
+): BacktestResult {
+  const sorted = [...draws].sort((a, b) => b.date.localeCompare(a.date));
+  const limit = Math.min(testWindow, Math.max(0, sorted.length - 12));
+
+  let hitAnyDigitCount = 0;
+  let hitBothDigitsCount = 0;
+  const recentLogs: BacktestResult["recentLogs"] = [];
+
+  for (let i = 0; i < limit; i++) {
+    const target = sorted[i];
+    const history = sorted.slice(i + 1);
+    const targetMonth = new Date(target.date).getMonth();
+    const res = analyzeLotteryDraws(history, weights, targetMonth);
+    const predicted = res.digitStats
+      .slice()
+      .sort((a, b) => b.score - a.score)
+      .slice(0, topK)
+      .map((d) => d.digit);
+
+    const b2 = target.back2.padStart(2, "0");
+    const hits = b2.split("").filter((ch) => predicted.includes(ch)).length;
+    if (hits >= 1) hitAnyDigitCount++;
+    if (hits === 2) hitBothDigitsCount++;
+
+    if (recentLogs.length < 8) {
+      recentLogs.push({
+        label: target.label,
+        actual: b2,
+        predicted,
+        hits,
+      });
+    }
+  }
+
+  return {
+    testedDraws: limit,
+    topK,
+    hitAnyDigitCount,
+    hitBothDigitsCount,
+    hitAnyRatePct: limit > 0 ? Math.round((hitAnyDigitCount / limit) * 100) : 0,
+    hitBothRatePct: limit > 0 ? Math.round((hitBothDigitsCount / limit) * 100) : 0,
+    recentLogs,
   };
 }
 
@@ -173,7 +506,6 @@ export function generateSmartNumbers(options: {
     attempts++;
     let num = "";
     for (let i = 0; i < digits; i++) {
-      // โอกาส 65% เลือกจากเลขเด่นที่ผู้ใช้สนใจ
       const useFav = favoriteDigits.length > 0 && Math.random() < 0.65;
       const source = useFav ? pool : ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
       num += source[Math.floor(Math.random() * source.length)];
