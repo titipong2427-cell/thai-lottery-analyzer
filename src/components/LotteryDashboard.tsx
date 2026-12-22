@@ -83,6 +83,7 @@ export default function LotteryDashboard() {
   const [parity, setParity] = useState<"any" | "mixed" | "odd" | "even">("mixed");
   const [generatedNumbers, setGeneratedNumbers] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
+  const [toastMsg, setToastMsg] = useState("");
 
   // Checker & history states
   const [ticketInput, setTicketInput] = useState("");
@@ -259,6 +260,31 @@ export default function LotteryDashboard() {
     setCopied(false);
   };
 
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(""), 2400);
+  };
+
+  const handleCopyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(label);
+    } catch {
+      showToast("ไม่สามารถคัดลอกอัตโนมัติได้");
+    }
+  };
+
+  const handleCopyForecastSummary = () => {
+    const topStr = forecast.topDigits.map((d) => d.digit).join(" - ");
+    const pairsStr = forecast.suggestedPairs2D.map((p) => p.num).join(", ");
+    const text = `📊 สรุปวิเคราะห์ลอตเตอรี่ไทย\nงวดเป้าหมาย: ${forecast.cycleLabel} เดือน ${forecast.targetMonthLabel}${
+      autoDrawInfo && targetCycle === autoDrawInfo.nextCycle && targetMonth === autoDrawInfo.nextMonth
+        ? ` (${autoDrawInfo.nextDrawText})`
+        : ""
+    }\n✨ เลขเด่น Top 4: ${topStr}\n🎯 คู่ 2 ตัวแนะนำ: ${pairsStr}\n*ข้อมูลเพื่อการศึกษาทางสถิติ ไม่รับประกันผลรางวัล`;
+    handleCopyText(text, "คัดลอกสรุปแนวทางสำหรับแชร์แล้ว");
+  };
+
   const handleCopyAll = async () => {
     if (generatedNumbers.length === 0) return;
     try {
@@ -386,61 +412,112 @@ export default function LotteryDashboard() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6">
-      {/* Header */}
-      <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 backdrop-blur">
-        <div className="space-y-1.5">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium">
-            <TrendingUp className="w-3.5 h-3.5" />
-            Thai Lottery Analytics Studio • v2.0
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
-            ระบบวิเคราะห์ลอตเตอรี่ไทย
-          </h1>
-          <p className="text-sm text-slate-400">
-            วิเคราะห์ย้อนหลัง {summary.totalDraws} งวด (3 ปี) ครบทั้งรอบงวด รายเดือน แพทเทิร์นเลขตาม สถิติ 3 ตัว และ Backtest
-          </p>
+    <div className="min-h-screen">
+      {/* Floating Toast Notification */}
+      {toastMsg && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-semibold text-sm shadow-2xl shadow-emerald-500/30 animate-pulse">
+          <CheckCircle2 className="w-4 h-4" />
+          {toastMsg}
         </div>
+      )}
 
-        {summary.latestDraw && (
-          <div className="flex flex-wrap items-center gap-4 bg-slate-950/70 border border-amber-500/25 rounded-xl px-4 py-3">
-            <div>
-              <p className="text-xs text-slate-400">งวดล่าสุด ({summary.latestDraw.label})</p>
-              <p className="text-xl sm:text-2xl font-semibold tracking-[0.18em] text-amber-300">
-                {summary.latestDraw.firstPrize}
-              </p>
+      {/* Sticky Top Analysis Bar */}
+      <div className="sticky top-0 z-40 bg-slate-950/85 backdrop-blur-xl border-b border-slate-800/80 shadow-lg shadow-black/20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+                <TrendingUp className="w-5 h-5 text-slate-950" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-white leading-tight">Thai Lottery Analytics</p>
+                <p className="text-[11px] text-emerald-400 leading-tight">Studio Pro • {summary.totalDraws} งวด</p>
+              </div>
             </div>
-            <div className="h-10 w-px bg-slate-800 hidden sm:block" />
-            <div>
-              <p className="text-xs text-slate-400">เลขท้าย 2 ตัว</p>
-              <p className="text-xl sm:text-2xl font-semibold tracking-widest text-emerald-400">
-                {summary.latestDraw.back2}
-              </p>
-            </div>
-          </div>
-        )}
-      </header>
 
-      {/* Navigation Tabs */}
-      <nav className="flex flex-wrap gap-2">
-        {tabs.map((tab) => {
-          const active = activeTab === tab.key;
-          return (
             <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
-                active
-                  ? "bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20"
-                  : "bg-slate-900/80 text-slate-300 border border-slate-800 hover:border-slate-700 hover:text-white"
-              }`}
+              onClick={() => {
+                if (autoDrawInfo) {
+                  setTargetCycle(autoDrawInfo.nextCycle);
+                  setTargetMonth(autoDrawInfo.nextMonth);
+                }
+                setActiveTab("overview");
+                showToast("อัปเดตวิเคราะห์งวดถัดไปล่าสุดแล้ว");
+              }}
+              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer shadow-md shadow-amber-500/20"
             >
-              {tab.icon}
-              {tab.label}
+              <Sparkles className="w-3.5 h-3.5" />
+              วิเคราะห์งวดนี้
             </button>
-          );
-        })}
-      </nav>
+          </div>
+
+          <nav className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+            {tabs.map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-all cursor-pointer ${
+                    active
+                      ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25"
+                      : "text-slate-300 hover:text-white hover:bg-slate-800/80"
+                  }`}
+                >
+                  {tab.icon}
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <button
+            onClick={() => {
+              if (autoDrawInfo) {
+                setTargetCycle(autoDrawInfo.nextCycle);
+                setTargetMonth(autoDrawInfo.nextMonth);
+              }
+              setActiveTab("overview");
+              showToast("อัปเดตวิเคราะห์งวดถัดไปล่าสุดแล้ว");
+            }}
+            className="hidden lg:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 text-sm font-semibold whitespace-nowrap cursor-pointer shadow-lg shadow-amber-500/20 transition-all"
+          >
+            <Sparkles className="w-4 h-4" />
+            วิเคราะห์งวดนี้
+          </button>
+        </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+        {/* Compact Executive Hero */}
+        <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-gradient-to-r from-slate-900/90 via-slate-900/80 to-emerald-950/30 border border-slate-800/90 rounded-2xl p-5 sm:p-6 backdrop-blur">
+          <div className="space-y-1.5">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+              ระบบวิเคราะห์ลอตเตอรี่ไทย
+            </h1>
+            <p className="text-sm text-slate-400">
+              วิเคราะห์ย้อนหลัง {summary.totalDraws} งวด (3 ปี) ครบทั้งรอบงวด รายเดือน แพทเทิร์นเลขตาม สถิติ 3 ตัว และ Backtest
+            </p>
+          </div>
+
+          {summary.latestDraw && (
+            <div className="flex flex-wrap items-center gap-4 bg-slate-950/80 border border-amber-500/30 rounded-xl px-4 py-3 shadow-inner">
+              <div>
+                <p className="text-xs text-slate-400">งวดล่าสุด ({summary.latestDraw.label})</p>
+                <p className="text-xl sm:text-2xl font-semibold tracking-[0.18em] text-amber-300">
+                  {summary.latestDraw.firstPrize}
+                </p>
+              </div>
+              <div className="h-10 w-px bg-slate-800 hidden sm:block" />
+              <div>
+                <p className="text-xs text-slate-400">เลขท้าย 2 ตัว</p>
+                <p className="text-xl sm:text-2xl font-semibold tracking-widest text-emerald-400">
+                  {summary.latestDraw.back2}
+                </p>
+              </div>
+            </div>
+          )}
+        </header>
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === "overview" && (
@@ -488,21 +565,19 @@ export default function LotteryDashboard() {
                 <div className="flex bg-slate-950 border border-slate-800 rounded-xl p-1">
                   <button
                     onClick={() => setTargetCycle("early")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                      targetCycle === "early"
-                        ? "bg-emerald-500 text-slate-950"
-                        : "text-slate-300 hover:text-white"
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${targetCycle === "early"
+                      ? "bg-emerald-500 text-slate-950"
+                      : "text-slate-300 hover:text-white"
+                      }`}
                   >
                     งวดวันที่ 1
                   </button>
                   <button
                     onClick={() => setTargetCycle("mid")}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                      targetCycle === "mid"
-                        ? "bg-emerald-500 text-slate-950"
-                        : "text-slate-300 hover:text-white"
-                    }`}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${targetCycle === "mid"
+                      ? "bg-emerald-500 text-slate-950"
+                      : "text-slate-300 hover:text-white"
+                      }`}
                   >
                     งวดวันที่ 16
                   </button>
@@ -530,11 +605,10 @@ export default function LotteryDashboard() {
                   {forecast.topDigits.map((d, i) => (
                     <div
                       key={d.digit}
-                      className={`rounded-xl p-2.5 text-center border ${
-                        i === 0
-                          ? "bg-amber-500/20 border-amber-400/50"
-                          : "bg-slate-900 border-slate-800"
-                      }`}
+                      className={`rounded-xl p-2.5 text-center border ${i === 0
+                        ? "bg-amber-500/20 border-amber-400/50"
+                        : "bg-slate-900 border-slate-800"
+                        }`}
                     >
                       <p className="text-2xl font-bold text-amber-300">{d.digit}</p>
                       <p className="text-[11px] text-emerald-300 font-medium">{d.score} pts</p>
@@ -546,17 +620,27 @@ export default function LotteryDashboard() {
 
               {/* Suggested 2-digit Pairs */}
               <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4">
-                <p className="text-xs text-slate-400 mb-3">ชุดเลขท้าย 2 ตัวเด่นแนะนำ (6 ชุด)</p>
+                <div className="flex items-center justify-between mb-3">
+                  <p className="text-xs text-slate-400">ชุดเลขท้าย 2 ตัวแนะนำ (คลิกเพื่อคัดลอก)</p>
+                  <button
+                    onClick={handleCopyForecastSummary}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-emerald-300 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" />
+                    คัดลอกสรุป
+                  </button>
+                </div>
                 <div className="grid grid-cols-3 gap-2">
                   {forecast.suggestedPairs2D.map((pair) => (
-                    <div
+                    <button
                       key={pair.num}
-                      title={pair.reason}
-                      className="bg-slate-900 border border-emerald-500/30 rounded-xl py-2.5 text-center"
+                      title={`${pair.reason} (คลิกเพื่อคัดลอก)`}
+                      onClick={() => handleCopyText(pair.num, `คัดลอกเลข ${pair.num} แล้ว`)}
+                      className="bg-slate-900 hover:bg-emerald-500/15 border border-emerald-500/30 hover:border-emerald-400 rounded-xl py-2.5 text-center transition-all cursor-pointer"
                     >
                       <p className="text-xl font-semibold tracking-widest text-white">{pair.num}</p>
                       <p className="text-[10px] text-emerald-400">{pair.score} pts</p>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -842,11 +926,10 @@ export default function LotteryDashboard() {
                         <td className="text-left pr-2">
                           <button
                             onClick={() => setTargetMonth(row.monthIndex)}
-                            className={`px-2 py-1.5 rounded-lg w-full text-left transition-colors cursor-pointer whitespace-nowrap ${
-                              isTarget
-                                ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold"
-                                : "hover:bg-slate-800 text-slate-300"
-                            }`}
+                            className={`px-2 py-1.5 rounded-lg w-full text-left transition-colors cursor-pointer whitespace-nowrap ${isTarget
+                              ? "bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold"
+                              : "hover:bg-slate-800 text-slate-300"
+                              }`}
                           >
                             {row.monthLabel} <span className="text-slate-500">({row.drawCount})</span>
                           </button>
@@ -911,11 +994,10 @@ export default function LotteryDashboard() {
                   <button
                     key={d}
                     onClick={() => setSelectedTransitionDigit(d)}
-                    className={`w-8 h-8 rounded-lg text-sm font-semibold cursor-pointer ${
-                      selectedTransitionDigit === d
-                        ? "bg-amber-500 text-slate-950"
-                        : "bg-slate-950 border border-slate-800 text-slate-300 hover:border-slate-600"
-                    }`}
+                    className={`w-8 h-8 rounded-lg text-sm font-semibold cursor-pointer ${selectedTransitionDigit === d
+                      ? "bg-amber-500 text-slate-950"
+                      : "bg-slate-950 border border-slate-800 text-slate-300 hover:border-slate-600"
+                      }`}
                   >
                     {d}
                   </button>
@@ -1045,13 +1127,12 @@ export default function LotteryDashboard() {
                           <td className="py-2 text-slate-300">{d.overdueDraws} งวด</td>
                           <td className="py-2 text-right">
                             <span
-                              className={`px-2 py-0.5 rounded-full font-medium ${
-                                d.gapRatio >= 1.2
-                                  ? "bg-amber-500/20 text-amber-300"
-                                  : d.gapRatio >= 1.0
+                              className={`px-2 py-0.5 rounded-full font-medium ${d.gapRatio >= 1.2
+                                ? "bg-amber-500/20 text-amber-300"
+                                : d.gapRatio >= 1.0
                                   ? "bg-emerald-500/20 text-emerald-300"
                                   : "bg-slate-800 text-slate-400"
-                              }`}
+                                }`}
                             >
                               {d.gapRatio}x
                             </span>
@@ -1177,7 +1258,7 @@ export default function LotteryDashboard() {
                                 Math.round(
                                   (d.firstPrizeTotal /
                                     Math.max(...summary.digitStats.map((x) => x.firstPrizeTotal), 1)) *
-                                    100
+                                  100
                                 )
                               )}%`,
                             }}
@@ -1304,11 +1385,10 @@ export default function LotteryDashboard() {
                     <button
                       key={d}
                       onClick={() => setGenDigits(d)}
-                      className={`py-2 rounded-xl text-sm font-medium border cursor-pointer ${
-                        genDigits === d
-                          ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
-                          : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white"
-                      }`}
+                      className={`py-2 rounded-xl text-sm font-medium border cursor-pointer ${genDigits === d
+                        ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+                        : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white"
+                        }`}
                     >
                       {d} ตัว
                     </button>
@@ -1337,11 +1417,10 @@ export default function LotteryDashboard() {
                       <button
                         key={d}
                         onClick={() => toggleFavDigit(d)}
-                        className={`h-10 rounded-xl font-semibold text-sm border transition-all cursor-pointer ${
-                          selected
-                            ? "bg-amber-500 text-slate-950 border-amber-400"
-                            : "bg-slate-950/60 text-slate-300 border-slate-800 hover:border-slate-600"
-                        }`}
+                        className={`h-10 rounded-xl font-semibold text-sm border transition-all cursor-pointer ${selected
+                          ? "bg-amber-500 text-slate-950 border-amber-400"
+                          : "bg-slate-950/60 text-slate-300 border-slate-800 hover:border-slate-600"
+                          }`}
                       >
                         {d}
                       </button>
@@ -1644,6 +1723,7 @@ export default function LotteryDashboard() {
           ผลการออกรางวัลสลากกินแบ่งรัฐบาลเป็นเหตุการณ์สุ่ม ไม่สามารถรับประกันผลลัพธ์ในอนาคตได้ โปรดใช้วิจารณญาณในการตัดสินใจ
         </p>
       </footer>
+      </div>
     </div>
   );
 }
