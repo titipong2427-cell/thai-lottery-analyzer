@@ -1,0 +1,896 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  Copy,
+  Flame,
+  History,
+  LayoutDashboard,
+  Plus,
+  RefreshCw,
+  Search,
+  Snowflake,
+  Sparkles,
+  Ticket,
+  Trash2,
+  TrendingUp,
+} from "lucide-react";
+import { INITIAL_LOTTERY_DRAWS, LotteryDraw } from "@/data/lotteryData";
+import {
+  analyzeLotteryDraws,
+  checkLotteryTicket,
+  generateSmartNumbers,
+} from "@/lib/analytics";
+
+type TabKey = "overview" | "analytics" | "generator" | "history";
+
+const STORAGE_KEY = "thai_lottery_draws_v1";
+
+export default function LotteryDashboard() {
+  const [draws, setDraws] = useState<LotteryDraw[]>(INITIAL_LOTTERY_DRAWS);
+  const [activeTab, setActiveTab] = useState<TabKey>("overview");
+  const [hydrated, setHydrated] = useState(false);
+
+  // Generator states
+  const [genDigits, setGenDigits] = useState<2 | 3>(2);
+  const [genCount, setGenCount] = useState(6);
+  const [favDigits, setFavDigits] = useState<string[]>([]);
+  const [avoidDouble, setAvoidDouble] = useState(true);
+  const [parity, setParity] = useState<"any" | "mixed" | "odd" | "even">("mixed");
+  const [generatedNumbers, setGeneratedNumbers] = useState<string[]>([]);
+  const [copied, setCopied] = useState(false);
+
+  // Checker & history states
+  const [ticketInput, setTicketInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Add draw form
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newLabel, setNewLabel] = useState("");
+  const [newDate, setNewDate] = useState("");
+  const [newFirst, setNewFirst] = useState("");
+  const [newBack2, setNewBack2] = useState("");
+  const [newFront3, setNewFront3] = useState("");
+  const [newBack3, setNewBack3] = useState("");
+  const [formError, setFormError] = useState("");
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as LotteryDraw[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setDraws(parsed);
+        }
+      }
+    } catch {
+      // ignore invalid storage
+    } finally {
+      setHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(draws));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [draws, hydrated]);
+
+  const summary = useMemo(() => analyzeLotteryDraws(draws), [draws]);
+
+  useEffect(() => {
+    if (generatedNumbers.length === 0 && summary.topRecommendedDigits.length > 0) {
+      const top3 = summary.topRecommendedDigits.slice(0, 3).map((d) => d.digit);
+      setFavDigits(top3);
+      setGeneratedNumbers(
+        generateSmartNumbers({
+          count: 6,
+          digits: 2,
+          favoriteDigits: top3,
+          avoidDouble: true,
+          parity: "mixed",
+        })
+      );
+    }
+  }, [summary.topRecommendedDigits, generatedNumbers.length]);
+
+  const checkResult = useMemo(() => {
+    if (ticketInput.replace(/\D/g, "").length !== 6) return null;
+    return checkLotteryTicket(ticketInput, draws);
+  }, [ticketInput, draws]);
+
+  const filteredDraws = useMemo(() => {
+    const q = searchQuery.trim();
+    if (!q) return [...draws].sort((a, b) => b.date.localeCompare(a.date));
+    return [...draws]
+      .sort((a, b) => b.date.localeCompare(a.date))
+      .filter(
+        (d) =>
+          d.label.includes(q) ||
+          d.firstPrize.includes(q) ||
+          d.back2.includes(q) ||
+          d.front3.some((x) => x.includes(q)) ||
+          d.back3.some((x) => x.includes(q))
+      );
+  }, [draws, searchQuery]);
+
+  const toggleFavDigit = (digit: string) => {
+    setFavDigits((prev) =>
+      prev.includes(digit) ? prev.filter((d) => d !== digit) : [...prev, digit]
+    );
+  };
+
+  const handleGenerate = () => {
+    const list = generateSmartNumbers({
+      count: genCount,
+      digits: genDigits,
+      favoriteDigits: favDigits,
+      avoidDouble,
+      parity,
+    });
+    setGeneratedNumbers(list);
+    setCopied(false);
+  };
+
+  const handleCopyAll = async () => {
+    if (generatedNumbers.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(generatedNumbers.join(", "));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const handleAddDraw = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError("");
+    const f1 = newFirst.replace(/\D/g, "");
+    const b2 = newBack2.replace(/\D/g, "");
+    const f3Parts = newFront3
+      .split(",")
+      .map((s) => s.replace(/\D/g, ""))
+      .filter((s) => s.length === 3);
+    const b3Parts = newBack3
+      .split(",")
+      .map((s) => s.replace(/\D/g, ""))
+      .filter((s) => s.length === 3);
+
+    if (!newDate || !newLabel.trim()) {
+      setFormError("กรุณากรอกวันที่และชื่อเรียกงวด");
+      return;
+    }
+    if (f1.length !== 6) {
+      setFormError("รางวัลที่ 1 ต้องเป็นตัวเลข 6 หลัก");
+      return;
+    }
+    if (b2.length !== 2) {
+      setFormError("เลขท้าย 2 ตัว ต้องเป็นตัวเลข 2 หลัก");
+      return;
+    }
+    if (f3Parts.length !== 2 || b3Parts.length !== 2) {
+      setFormError("กรุณากรอกเลขหน้า 3 ตัว และเลขท้าย 3 ตัว อย่างละ 2 ชุด คั่นด้วยเครื่องหมายจุลภาค (,)");
+      return;
+    }
+
+    const draw: LotteryDraw = {
+      id: `${newDate}-${Date.now()}`,
+      date: newDate,
+      label: newLabel.trim(),
+      firstPrize: f1,
+      back2: b2,
+      front3: [f3Parts[0], f3Parts[1]],
+      back3: [b3Parts[0], b3Parts[1]],
+    };
+
+    setDraws((prev) => [draw, ...prev]);
+    setNewLabel("");
+    setNewDate("");
+    setNewFirst("");
+    setNewBack2("");
+    setNewFront3("");
+    setNewBack3("");
+    setShowAddForm(false);
+  };
+
+  const handleDeleteDraw = (id: string) => {
+    setDraws((prev) => prev.filter((d) => d.id !== id));
+  };
+
+  const handleResetData = () => {
+    setDraws(INITIAL_LOTTERY_DRAWS);
+  };
+
+  const totalDigitsAnalyzed = summary.oddCount + summary.evenCount || 1;
+  const oddPct = Math.round((summary.oddCount / totalDigitsAnalyzed) * 100);
+  const evenPct = 100 - oddPct;
+  const highPct = Math.round((summary.highCount / totalDigitsAnalyzed) * 100);
+  const lowPct = 100 - highPct;
+
+  const tabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
+    { key: "overview", label: "ภาพรวมสถิติ", icon: <LayoutDashboard className="w-4 h-4" /> },
+    { key: "analytics", label: "วิเคราะห์เจาะลึก", icon: <BarChart3 className="w-4 h-4" /> },
+    { key: "generator", label: "เลขเด่น & จัดชุด", icon: <Sparkles className="w-4 h-4" /> },
+    { key: "history", label: "ตรวจสลาก & ประวัติ", icon: <History className="w-4 h-4" /> },
+  ];
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6">
+      {/* Header */}
+      <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 backdrop-blur">
+        <div className="space-y-1.5">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium">
+            <TrendingUp className="w-3.5 h-3.5" />
+            Thai Lottery Analytics Studio
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+            ระบบวิเคราะห์ลอตเตอรี่ไทย
+          </h1>
+          <p className="text-sm text-slate-400">
+            วิเคราะห์ความถี่ เลขออกบ่อย เลขค้างนาน คะแนนแนวโน้ม พร้อมเครื่องมือจัดชุดเลขและตรวจสลากย้อนหลัง
+          </p>
+        </div>
+
+        {summary.latestDraw && (
+          <div className="flex flex-wrap items-center gap-4 bg-slate-950/70 border border-amber-500/25 rounded-xl px-4 py-3">
+            <div>
+              <p className="text-xs text-slate-400">งวดล่าสุด ({summary.latestDraw.label})</p>
+              <p className="text-xl sm:text-2xl font-semibold tracking-[0.18em] text-amber-300">
+                {summary.latestDraw.firstPrize}
+              </p>
+            </div>
+            <div className="h-10 w-px bg-slate-800 hidden sm:block" />
+            <div>
+              <p className="text-xs text-slate-400">เลขท้าย 2 ตัว</p>
+              <p className="text-xl sm:text-2xl font-semibold tracking-widest text-emerald-400">
+                {summary.latestDraw.back2}
+              </p>
+            </div>
+          </div>
+        )}
+      </header>
+
+      {/* Navigation Tabs */}
+      <nav className="flex flex-wrap gap-2">
+        {tabs.map((tab) => {
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              onClick={() => setActiveTab(tab.key)}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-all cursor-pointer ${
+                active
+                  ? "bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20"
+                  : "bg-slate-900/80 text-slate-300 border border-slate-800 hover:border-slate-700 hover:text-white"
+              }`}
+            >
+              {tab.icon}
+              {tab.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* TAB: OVERVIEW */}
+      {activeTab === "overview" && (
+        <div className="space-y-6">
+          {/* KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
+              <p className="text-xs text-slate-400">จำนวนงวดที่วิเคราะห์</p>
+              <p className="mt-2 text-3xl font-semibold text-white">{summary.totalDraws}</p>
+              <p className="mt-1 text-xs text-emerald-400">อัปเดตข้อมูลล่าสุดพร้อมใช้</p>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
+              <p className="text-xs text-slate-400 flex items-center gap-1.5">
+                <Flame className="w-3.5 h-3.5 text-amber-400" />
+                เลขออกบ่อยที่สุด (ท้าย 2 ตัว)
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                {summary.hotDigits.slice(0, 3).map((d) => (
+                  <span
+                    key={d.digit}
+                    className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold text-lg flex items-center justify-center"
+                  >
+                    {d.digit}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-slate-400">
+                อันดับ 1 ออกซ้ำ {summary.hotDigits[0]?.back2Total ?? 0} ครั้ง
+              </p>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
+              <p className="text-xs text-slate-400 flex items-center gap-1.5">
+                <Snowflake className="w-3.5 h-3.5 text-sky-400" />
+                เลขค้างออกนานที่สุด
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                {summary.coldDigits.slice(0, 3).map((d) => (
+                  <span
+                    key={d.digit}
+                    className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300 font-semibold text-lg flex items-center justify-center"
+                  >
+                    {d.digit}
+                  </span>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-slate-400">
+                เลข {summary.coldDigits[0]?.digit} ห่างหาย {summary.coldDigits[0]?.overdueDraws ?? 0} งวด
+              </p>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
+              <p className="text-xs text-slate-400">ผลรวมเฉลี่ยเลขท้าย 2 ตัว</p>
+              <p className="mt-2 text-3xl font-semibold text-emerald-400">{summary.averageSum}</p>
+              <p className="mt-1 text-xs text-slate-400">
+                เลขเบิ้ลทั้งหมด {summary.doubleCount} งวด
+              </p>
+            </div>
+          </div>
+
+          {/* Main Chart + Top Recommended */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h2 className="text-lg font-semibold text-white">ความถี่เลขเดี่ยว 0–9 (เลขท้าย 2 ตัว)</h2>
+                  <p className="text-xs text-slate-400">แสดงจำนวนครั้งที่แต่ละตัวเลขปรากฏในเลขท้าย 2 ตัว</p>
+                </div>
+              </div>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={summary.digitStats} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis dataKey="digit" stroke="#94a3b8" />
+                    <YAxis stroke="#94a3b8" allowDecimals={false} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#0f172a",
+                        borderColor: "#334155",
+                        borderRadius: "12px",
+                        color: "#f8fafc",
+                      }}
+                    />
+                    <Bar dataKey="back2Total" name="จำนวนครั้ง" radius={[8, 8, 0, 0]}>
+                      {summary.digitStats.map((entry) => (
+                        <Cell
+                          key={`cell-${entry.digit}`}
+                          fill={
+                            summary.hotDigits.some((h) => h.digit === entry.digit)
+                              ? "#f59e0b"
+                              : "#10b981"
+                          }
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col justify-between">
+              <div>
+                <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-amber-400" />
+                  5 อันดับเลขคะแนนแนวโน้มสูงสุด
+                </h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  คำนวณจาก ความถี่รวม 40% + ระยะค้างออก 35% + โมเมนตัม 6 งวดล่าสุด 25%
+                </p>
+
+                <div className="mt-5 space-y-3">
+                  {summary.topRecommendedDigits.map((d, idx) => (
+                    <div
+                      key={d.digit}
+                      className="flex items-center justify-between bg-slate-950/60 border border-slate-800 rounded-xl px-3.5 py-2.5"
+                    >
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-medium text-slate-500 w-5">#{idx + 1}</span>
+                        <span className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold text-base flex items-center justify-center">
+                          {d.digit}
+                        </span>
+                        <div>
+                          <p className="text-sm font-medium text-white">ออก {d.back2Total} ครั้ง</p>
+                          <p className="text-xs text-slate-400">
+                            ค้าง {d.overdueDraws} งวด • ล่าสุด {d.recentMomentum} ครั้ง
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-sm font-semibold text-amber-300">{d.score} pts</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                onClick={() => setActiveTab("generator")}
+                className="mt-5 w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-medium text-sm transition-colors cursor-pointer"
+              >
+                นำเลขเด่นไปจัดชุดทันที
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: DEEP ANALYTICS */}
+      {activeTab === "analytics" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+              <h2 className="text-lg font-semibold text-white">เปรียบเทียบหลักสิบ vs หลักหน่วย (ท้าย 2 ตัว)</h2>
+              <p className="text-xs text-slate-400 mt-1 mb-4">ดูว่าแต่ละตัวเลขชอบออกในตำแหน่งหลักสิบหรือหลักหน่วยมากกว่ากัน</p>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={summary.digitStats} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis dataKey="digit" stroke="#94a3b8" />
+                    <YAxis stroke="#94a3b8" allowDecimals={false} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#0f172a",
+                        borderColor: "#334155",
+                        borderRadius: "12px",
+                      }}
+                    />
+                    <Legend />
+                    <Bar dataKey="back2Tens" name="หลักสิบ" fill="#10b981" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="back2Ones" name="หลักหน่วย" fill="#f59e0b" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+              <h2 className="text-lg font-semibold text-white">การกระจายผลรวมเลขท้าย 2 ตัว</h2>
+              <p className="text-xs text-slate-400 mt-1 mb-4">ช่วงผลรวมของหลักสิบ + หลักหน่วยที่ออกบ่อยที่สุด</p>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={summary.sumDistribution} margin={{ top: 10, right: 10, left: -16, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                    <XAxis dataKey="range" stroke="#94a3b8" />
+                    <YAxis stroke="#94a3b8" allowDecimals={false} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: "#0f172a",
+                        borderColor: "#334155",
+                        borderRadius: "12px",
+                      }}
+                    />
+                    <Bar dataKey="count" name="จำนวนงวด" fill="#38bdf8" radius={[8, 8, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
+              <h3 className="text-base font-semibold text-white">สัดส่วนคู่–คี่ & สูง–ต่ำ</h3>
+
+              <div className="space-y-2">
+                <div className="flex justify-between text-xs text-slate-300">
+                  <span>เลขคี่ (1,3,5,7,9): {oddPct}%</span>
+                  <span>เลขคู่ (0,2,4,6,8): {evenPct}%</span>
+                </div>
+                <div className="h-3 rounded-full bg-slate-800 overflow-hidden flex">
+                  <div className="bg-amber-400 h-full" style={{ width: `${oddPct}%` }} />
+                  <div className="bg-emerald-500 h-full" style={{ width: `${evenPct}%` }} />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex justify-between text-xs text-slate-300">
+                  <span>เลขสูง (5–9): {highPct}%</span>
+                  <span>เลขต่ำ (0–4): {lowPct}%</span>
+                </div>
+                <div className="h-3 rounded-full bg-slate-800 overflow-hidden flex">
+                  <div className="bg-sky-400 h-full" style={{ width: `${highPct}%` }} />
+                  <div className="bg-indigo-400 h-full" style={{ width: `${lowPct}%` }} />
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+              <h3 className="text-base font-semibold text-white mb-4">เลขท้าย 2 ตัวที่ออกซ้ำบ่อย</h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {summary.back2Pairs.map((pair) => (
+                  <div
+                    key={pair.num}
+                    className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 text-center"
+                  >
+                    <p className="text-xl font-semibold text-amber-300">{pair.num}</p>
+                    <p className="text-xs text-slate-400 mt-0.5">{pair.count} ครั้ง</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+              <h3 className="text-base font-semibold text-white mb-3">ความถี่ในรางวัลที่ 1 (ครบ 6 หลัก)</h3>
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {[...summary.digitStats]
+                  .sort((a, b) => b.firstPrizeTotal - a.firstPrizeTotal)
+                  .map((d) => (
+                    <div key={d.digit} className="flex items-center justify-between text-sm">
+                      <span className="font-medium text-slate-200">เลข {d.digit}</span>
+                      <div className="flex items-center gap-3 w-2/3">
+                        <div className="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-400 rounded-full"
+                            style={{
+                              width: `${Math.min(
+                                100,
+                                Math.round(
+                                  (d.firstPrizeTotal /
+                                    Math.max(...summary.digitStats.map((x) => x.firstPrizeTotal), 1)) *
+                                    100
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="text-xs text-slate-400 w-10 text-right">{d.firstPrizeTotal} ครั้ง</span>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: GENERATOR */}
+      {activeTab === "generator" && (
+        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
+          <div className="lg:col-span-2 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-5">
+            <div>
+              <h2 className="text-lg font-semibold text-white">ตั้งค่าเงื่อนไขการจัดชุดเลข</h2>
+              <p className="text-xs text-slate-400 mt-1">เลือกเลขเด่นที่สนใจ ระบบจะเพิ่มน้ำหนักการสุ่มให้เหมาะกับแนวทางของคุณ</p>
+            </div>
+
+            <div>
+              <label className="text-xs text-slate-400 block mb-2">ประเภทชุดตัวเลข</label>
+              <div className="grid grid-cols-2 gap-2">
+                {([2, 3] as const).map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setGenDigits(d)}
+                    className={`py-2 rounded-xl text-sm font-medium border cursor-pointer ${
+                      genDigits === d
+                        ? "bg-emerald-500/20 border-emerald-500 text-emerald-300"
+                        : "bg-slate-950/60 border-slate-800 text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {d} ตัว
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs text-slate-400 block mb-2">จำนวนชุดที่ต้องการ: {genCount} ชุด</label>
+              <input
+                type="range"
+                min={3}
+                max={12}
+                value={genCount}
+                onChange={(e) => setGenCount(Number(e.target.value))}
+                className="w-full accent-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs text-slate-400 block mb-2">เลือกเลขเด่นบังคับน้ำหนัก (0–9)</label>
+              <div className="grid grid-cols-5 gap-2">
+                {["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => {
+                  const selected = favDigits.includes(d);
+                  return (
+                    <button
+                      key={d}
+                      onClick={() => toggleFavDigit(d)}
+                      className={`h-10 rounded-xl font-semibold text-sm border transition-all cursor-pointer ${
+                        selected
+                          ? "bg-amber-500 text-slate-950 border-amber-400"
+                          : "bg-slate-950/60 text-slate-300 border-slate-800 hover:border-slate-600"
+                      }`}
+                    >
+                      {d}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs text-slate-400 block mb-2">เงื่อนไขคู่–คี่</label>
+              <select
+                value={parity}
+                onChange={(e) => setParity(e.target.value as "any" | "mixed" | "odd" | "even")}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+              >
+                <option value="mixed">ผสมคู่และคี่ (สมดุล)</option>
+                <option value="any">ไม่จำกัด</option>
+                <option value="odd">คี่ล้วน</option>
+                <option value="even">คู่ล้วน</option>
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={avoidDouble}
+                onChange={(e) => setAvoidDouble(e.target.checked)}
+                className="w-4 h-4 accent-emerald-500 rounded"
+              />
+              ไม่เอาเลขซ้ำ / เลขเบิ้ล
+            </label>
+
+            <button
+              onClick={handleGenerate}
+              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              สร้างชุดตัวเลขใหม่
+            </button>
+          </div>
+
+          <div className="lg:col-span-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 flex flex-col">
+            <div className="flex items-center justify-between gap-3 mb-5">
+              <div>
+                <h2 className="text-lg font-semibold text-white">ชุดตัวเลขแนวทาง ({genDigits} ตัว)</h2>
+                <p className="text-xs text-slate-400">
+                  ใช้เลขเด่น: {favDigits.length > 0 ? favDigits.join(", ") : "ทุกตัวเลขเท่ากัน"}
+                </p>
+              </div>
+              <button
+                onClick={handleCopyAll}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium cursor-pointer"
+              >
+                {copied ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                {copied ? "คัดลอกแล้ว" : "คัดลอกทั้งหมด"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 flex-1 content-start">
+              {generatedNumbers.map((num, i) => (
+                <div
+                  key={`${num}-${i}`}
+                  className="bg-gradient-to-br from-slate-950 to-slate-900 border border-amber-500/30 rounded-2xl p-5 text-center shadow-inner"
+                >
+                  <p className="text-xs text-slate-500 mb-1">ชุดที่ {i + 1}</p>
+                  <p className="text-3xl font-semibold tracking-[0.2em] text-amber-300">{num}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: HISTORY & CHECKER */}
+      {activeTab === "history" && (
+        <div className="space-y-6">
+          {/* Ticket Checker */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6">
+            <h2 className="text-lg font-semibold text-white flex items-center gap-2">
+              <Ticket className="w-5 h-5 text-emerald-400" />
+              ตรวจสลากกินแบ่งรัฐบาล (6 หลัก)
+            </h2>
+            <p className="text-xs text-slate-400 mt-1">
+              กรอกเลขสลาก 6 หลักเพื่อตรวจสอบว่าเคยถูกรางวัลที่ 1, เลขหน้า 3 ตัว, เลขท้าย 3 ตัว หรือเลขท้าย 2 ตัว ในฐานข้อมูลหรือไม่
+            </p>
+
+            <div className="mt-4 flex flex-col sm:flex-row gap-3">
+              <input
+                type="text"
+                maxLength={6}
+                placeholder="เช่น 356757"
+                value={ticketInput}
+                onChange={(e) => setTicketInput(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-xl tracking-[0.25em] text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            {checkResult && (
+              <div className="mt-4">
+                {checkResult.matches.length > 0 ? (
+                  <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4 space-y-2">
+                    <p className="text-sm font-semibold text-emerald-300 flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4" />
+                      พบประวัติถูกรางวัล {checkResult.matches.length} งวด!
+                    </p>
+                    {checkResult.matches.map((m) => (
+                      <div key={m.date} className="text-sm text-slate-200 pl-6">
+                        • งวด {m.drawLabel}: <span className="text-amber-300 font-medium">{m.prizes.join(", ")}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 text-sm text-slate-400">
+                    หมายเลข <span className="text-white font-medium tracking-widest">{checkResult.ticket}</span>{" "}
+                    ยังไม่พบประวัติถูกรางวัลใน {summary.totalDraws} งวดล่าสุด
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* History Controls */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="relative flex-1 max-w-sm">
+                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="ค้นหางวด หรือตัวเลข..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setShowAddForm((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-medium cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  เพิ่มงวดใหม่
+                </button>
+                <button
+                  onClick={handleResetData}
+                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium cursor-pointer"
+                >
+                  รีเซ็ตข้อมูลเริ่มต้น
+                </button>
+              </div>
+            </div>
+
+            {showAddForm && (
+              <form
+                onSubmit={handleAddDraw}
+                className="bg-slate-950/80 border border-slate-800 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+              >
+                <input
+                  type="date"
+                  value={newDate}
+                  onChange={(e) => setNewDate(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                  required
+                />
+                <input
+                  type="text"
+                  placeholder="ชื่อเรียกงวด (เช่น 1 ม.ค. 2570)"
+                  value={newLabel}
+                  onChange={(e) => setNewLabel(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                  required
+                />
+                <input
+                  type="text"
+                  placeholder="รางวัลที่ 1 (6 หลัก)"
+                  maxLength={6}
+                  value={newFirst}
+                  onChange={(e) => setNewFirst(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                  required
+                />
+                <input
+                  type="text"
+                  placeholder="เลขหน้า 3 ตัว (เช่น 123,456)"
+                  value={newFront3}
+                  onChange={(e) => setNewFront3(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                  required
+                />
+                <input
+                  type="text"
+                  placeholder="เลขท้าย 3 ตัว (เช่น 789,012)"
+                  value={newBack3}
+                  onChange={(e) => setNewBack3(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                  required
+                />
+                <input
+                  type="text"
+                  placeholder="เลขท้าย 2 ตัว (2 หลัก)"
+                  maxLength={2}
+                  value={newBack2}
+                  onChange={(e) => setNewBack2(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                  required
+                />
+                {formError && <p className="text-xs text-rose-400 sm:col-span-2 lg:col-span-3">{formError}</p>}
+                <div className="sm:col-span-2 lg:col-span-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAddForm(false)}
+                    className="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 text-xs cursor-pointer"
+                  >
+                    ยกเลิก
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-emerald-500 text-slate-950 font-medium text-xs cursor-pointer"
+                  >
+                    บันทึกงวด
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="text-xs text-slate-400 border-b border-slate-800">
+                  <tr>
+                    <th className="py-3 px-3">งวดวันที่</th>
+                    <th className="py-3 px-3">รางวัลที่ 1</th>
+                    <th className="py-3 px-3">เลขหน้า 3 ตัว</th>
+                    <th className="py-3 px-3">เลขท้าย 3 ตัว</th>
+                    <th className="py-3 px-3 text-center">เลขท้าย 2 ตัว</th>
+                    <th className="py-3 px-3 text-right">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {filteredDraws.map((d) => (
+                    <tr key={d.id} className="hover:bg-slate-800/30 transition-colors">
+                      <td className="py-3 px-3 text-slate-200 whitespace-nowrap">{d.label}</td>
+                      <td className="py-3 px-3 font-semibold tracking-widest text-amber-300">{d.firstPrize}</td>
+                      <td className="py-3 px-3 text-slate-300">{d.front3.join("  •  ")}</td>
+                      <td className="py-3 px-3 text-slate-300">{d.back3.join("  •  ")}</td>
+                      <td className="py-3 px-3 text-center">
+                        <span className="inline-flex px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 font-semibold tracking-wider">
+                          {d.back2}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        <button
+                          onClick={() => handleDeleteDraw(d.id)}
+                          title="ลบงวดนี้"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Disclaimer Footer */}
+      <footer className="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-4 flex items-start gap-3 text-xs text-slate-400">
+        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+        <p>
+          <span className="text-slate-200 font-medium">หมายเหตุ:</span> ระบบนี้จัดทำขึ้นเพื่อการศึกษาและวิเคราะห์ข้อมูลสถิติเท่านั้น
+          ข้อมูลเริ่มต้นเป็นชุดข้อมูลตัวอย่างย้อนหลัง 24 งวด (ผู้ใช้สามารถเพิ่ม/แก้ไขงวดจริงได้จากแท็บตรวจสลาก &amp; ประวัติ)
+          ผลการออกรางวัลสลากกินแบ่งรัฐบาลเป็นเหตุการณ์สุ่ม ไม่สามารถรับประกันผลลัพธ์ในอนาคตได้ โปรดใช้วิจารณญาณในการตัดสินใจ
+        </p>
+      </footer>
+    </div>
+  );
+}
