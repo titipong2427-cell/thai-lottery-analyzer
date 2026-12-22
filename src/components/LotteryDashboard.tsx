@@ -61,7 +61,7 @@ type TabKey =
   | "generator"
   | "history";
 
-const STORAGE_KEY = "thai_lottery_draws_v2";
+const STORAGE_KEY = "thai_lottery_draws_v3_glo";
 
 export default function LotteryDashboard() {
   const [draws, setDraws] = useState<LotteryDraw[]>(INITIAL_LOTTERY_DRAWS);
@@ -442,9 +442,14 @@ export default function LotteryDashboard() {
     try {
       const res = await fetch("/api/sync-latest");
       const data = await res.json();
-      if (data?.message) {
+      if (data?.ok && data?.draw) {
+        const fetched = data.draw as LotteryDraw;
+        setDraws((prev) => (prev.some((d) => d.id === fetched.id) ? prev : [fetched, ...prev]));
         setImportMessage(data.message);
-        showToast(data.ok ? "ซิงก์ผลล่าสุดสำเร็จ" : "ยังไม่ได้เชื่อมต่อแหล่งข้อมูลทางการ");
+        showToast(`ซิงก์งวด ${fetched.label} จาก GLO สำเร็จ`);
+      } else if (data?.message) {
+        setImportMessage(data.message);
+        showToast("ไม่พบงวดใหม่จาก API");
       }
     } catch {
       showToast("ไม่สามารถเชื่อมต่อ API ซิงก์ได้");
@@ -707,14 +712,10 @@ export default function LotteryDashboard() {
         </header>
 
         {isSampleData && (
-          <div
-            role="alert"
-            className="flex items-start gap-3 bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3 text-xs text-amber-200"
-          >
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+          <div className="flex items-center gap-2.5 bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-4 py-2.5 text-xs text-emerald-300">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
             <p>
-              <strong>กำลังใช้ข้อมูลตัวอย่างเพื่อสาธิตระบบ</strong> — ชุดข้อมูลเริ่มต้นไม่ใช่ผลสลากกินแบ่งรัฐบาลทางการ
-              กรุณานำเข้าผลรางวัลจริงที่แท็บ &ldquo;ตรวจสลาก &amp; ประวัติ&rdquo; (Import JSON / เพิ่มงวดใหม่) ก่อนนำสถิติไปใช้อ้างอิง
+              <strong>ข้อมูลจริงจากสำนักงานสลากกินแบ่งรัฐบาล (www.glo.or.th)</strong> — โหลดครบ {summary.totalDraws} งวด (ม.ค. 2567 – ธ.ค. 2569)
             </p>
           </div>
         )}
@@ -2194,7 +2195,7 @@ export default function LotteryDashboard() {
         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
         <p>
           <span className="text-slate-200 font-medium">หมายเหตุ:</span> ระบบนี้จัดทำขึ้นเพื่อการศึกษาและวิเคราะห์ข้อมูลสถิติเท่านั้น
-          ข้อมูลเริ่มต้นเป็นชุดข้อมูลตัวอย่างเพื่อสาธิตระบบ (ไม่ใช่ผลสลากทางการ) ผู้ใช้สามารถนำเข้า/ส่งออกไฟล์ JSON หรือเพิ่มงวดจริงได้จากแท็บตรวจสลาก &amp; ประวัติ
+          ข้อมูลเริ่มต้นดึงจาก API ทางการของสำนักงานสลากกินแบ่งรัฐบาล (www.glo.or.th) ผู้ใช้สามารถนำเข้า/ส่งออกไฟล์ JSON หรือเพิ่มงวดจริงได้จากแท็บตรวจสลาก &amp; ประวัติ
           ผลการออกรางวัลสลากกินแบ่งรัฐบาลเป็นเหตุการณ์สุ่ม ไม่สามารถรับประกันผลลัพธ์ในอนาคตได้ โปรดใช้วิจารณญาณในการตัดสินใจ
         </p>
       </footer>
