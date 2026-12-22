@@ -470,16 +470,16 @@ export default function LotteryDashboard() {
       )}
 
       {/* Sticky Top Analysis Bar */}
-      <div className="sticky top-0 z-40 bg-slate-950/85 backdrop-blur-xl border-b border-slate-800/80 shadow-lg shadow-black/20">
+      <div className="sticky top-0 z-40 bg-[#0b0f17]/85 backdrop-blur-xl border-b border-white/[0.07]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-                <TrendingUp className="w-5 h-5 text-slate-950" />
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#e5c158] to-[#b89228] flex items-center justify-center shadow-lg shadow-[#d4af37]/15">
+                <TrendingUp className="w-4.5 h-4.5 text-[#0b0f17]" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-white leading-tight">Thai Lottery Analytics</p>
-                <p className="text-[11px] text-emerald-400 leading-tight">Studio Pro • {summary.totalDraws} งวด</p>
+                <p className="text-sm font-semibold text-white tracking-tight leading-tight">Thai Lottery Analytics</p>
+                <p className="text-[11px] text-slate-400 leading-tight">Executive Studio • {summary.totalDraws} งวด</p>
               </div>
             </div>
 
@@ -492,24 +492,24 @@ export default function LotteryDashboard() {
                 setActiveTab("overview");
                 showToast("อัปเดตวิเคราะห์งวดถัดไปล่าสุดแล้ว");
               }}
-              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer shadow-md shadow-amber-500/20"
+              className="lg:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#d4af37] hover:bg-[#e5c158] text-[#0b0f17] text-xs font-semibold cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
               วิเคราะห์งวดนี้
             </button>
           </div>
 
-          <nav className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+          <nav className="flex items-center gap-1 overflow-x-auto pb-1 lg:pb-0">
             {tabs.map((tab) => {
               const active = activeTab === tab.key;
               return (
                 <button
                   key={tab.key}
                   onClick={() => setActiveTab(tab.key)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition-all cursor-pointer ${
                     active
-                      ? "bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25"
-                      : "text-slate-300 hover:text-white hover:bg-slate-800/80"
+                      ? "bg-white/10 text-white border border-white/15 shadow-sm"
+                      : "text-slate-400 hover:text-slate-100 hover:bg-white/[0.04] border border-transparent"
                   }`}
                 >
                   {tab.icon}
@@ -528,7 +528,7 @@ export default function LotteryDashboard() {
               setActiveTab("overview");
               showToast("อัปเดตวิเคราะห์งวดถัดไปล่าสุดแล้ว");
             }}
-            className="hidden lg:inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 text-slate-950 text-sm font-semibold whitespace-nowrap cursor-pointer shadow-lg shadow-amber-500/20 transition-all"
+            className="hidden lg:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#d4af37] hover:bg-[#e5c158] text-[#0b0f17] text-sm font-semibold whitespace-nowrap cursor-pointer shadow-md shadow-[#d4af37]/15 transition-colors"
           >
             <Sparkles className="w-4 h-4" />
             วิเคราะห์งวดนี้
@@ -538,7 +538,7 @@ export default function LotteryDashboard() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
         {/* Compact Executive Hero */}
-        <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-gradient-to-r from-slate-900/90 via-slate-900/80 to-emerald-950/30 border border-slate-800/90 rounded-2xl p-5 sm:p-6 backdrop-blur">
+        <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-[#111827]/75 border border-white/[0.08] rounded-2xl p-5 sm:p-6 backdrop-blur">
           <div className="space-y-1.5">
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white">
               ระบบวิเคราะห์ลอตเตอรี่ไทย
@@ -549,17 +549,17 @@ export default function LotteryDashboard() {
           </div>
 
           {summary.latestDraw && (
-            <div className="flex flex-wrap items-center gap-4 bg-slate-950/80 border border-amber-500/30 rounded-xl px-4 py-3 shadow-inner">
+            <div className="flex flex-wrap items-center gap-5 bg-[#0b0f17]/80 border border-white/[0.08] rounded-xl px-5 py-3">
               <div>
-                <p className="text-xs text-slate-400">งวดล่าสุด ({summary.latestDraw.label})</p>
-                <p className="text-xl sm:text-2xl font-semibold tracking-[0.18em] text-amber-300">
+                <p className="text-[11px] uppercase tracking-wider text-slate-400">งวดล่าสุด • {summary.latestDraw.label}</p>
+                <p className="text-xl sm:text-2xl font-semibold tracking-[0.2em] text-[#e5c158] tabular-nums">
                   {summary.latestDraw.firstPrize}
                 </p>
               </div>
-              <div className="h-10 w-px bg-slate-800 hidden sm:block" />
+              <div className="h-9 w-px bg-white/10 hidden sm:block" />
               <div>
-                <p className="text-xs text-slate-400">เลขท้าย 2 ตัว</p>
-                <p className="text-xl sm:text-2xl font-semibold tracking-widest text-emerald-400">
+                <p className="text-[11px] uppercase tracking-wider text-slate-400">เลขท้าย 2 ตัว</p>
+                <p className="text-xl sm:text-2xl font-semibold tracking-widest text-emerald-400 tabular-nums">
                   {summary.latestDraw.back2}
                 </p>
               </div>
