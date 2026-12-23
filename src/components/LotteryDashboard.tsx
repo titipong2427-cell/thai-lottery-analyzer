@@ -114,6 +114,12 @@ export default function LotteryDashboard() {
   const [newBack3, setNewBack3] = useState("");
   const [formError, setFormError] = useState("");
 
+  // AI Analysis (Gemini) states
+  const [aiQuestion, setAiQuestion] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiResult, setAiResult] = useState("");
+  const [aiError, setAiError] = useState("");
+
   const computeUpcomingDraw = (now: Date) => {
     const day = now.getDate();
     const month = now.getMonth();
@@ -202,6 +208,68 @@ export default function LotteryDashboard() {
     () => analyzeLotteryDraws(draws, weights, targetMonth),
     [draws, weights, targetMonth]
   );
+
+  const handleAiAnalyze = async () => {
+    setAiLoading(true);
+    setAiError("");
+    try {
+      const payload = {
+        stats: {
+          totalDraws: summary.totalDraws,
+          latestDraw: summary.latestDraw
+            ? {
+                label: summary.latestDraw.label,
+                firstPrize: summary.latestDraw.firstPrize,
+                back2: summary.latestDraw.back2,
+                front3: summary.latestDraw.front3,
+                back3: summary.latestDraw.back3,
+              }
+            : null,
+          targetMonth: THAI_MONTHS[targetMonth],
+          hotDigits: summary.hotDigits.slice(0, 5).map((d) => ({
+            digit: d.digit,
+            back2Total: d.back2Total,
+            overdueDraws: d.overdueDraws,
+            recentMomentum: d.recentMomentum,
+            seasonalCount: d.seasonalCount,
+            score: Number(d.score.toFixed(1)),
+          })),
+          coldDigits: summary.coldDigits.slice(0, 5).map((d) => ({
+            digit: d.digit,
+            back2Total: d.back2Total,
+            overdueDraws: d.overdueDraws,
+          })),
+          topRecommendedDigits: summary.topRecommendedDigits.slice(0, 5).map((d) => ({
+            digit: d.digit,
+            score: Number(d.score.toFixed(1)),
+            overdueDraws: d.overdueDraws,
+            seasonalCount: d.seasonalCount,
+          })),
+          topBack2Pairs: summary.back2Pairs.slice(0, 8),
+          averageSum: Number(summary.averageSum.toFixed(2)),
+          oddCount: summary.oddCount,
+          evenCount: summary.evenCount,
+          doubleCount: summary.doubleCount,
+        },
+        question: aiQuestion.trim(),
+      };
+      const res = await fetch("/api/ai-analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setAiError(json.error || "ไม่สามารถวิเคราะห์ด้วย AI ได้");
+      } else {
+        setAiResult(json.analysis);
+      }
+    } catch {
+      setAiError("เกิดข้อผิดพลาดในการเชื่อมต่อเซิร์ฟเวอร์");
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const backtest = useMemo(
     () => runBacktest(draws, weights, 4, backtestWindow),
@@ -723,6 +791,60 @@ export default function LotteryDashboard() {
       {/* TAB 1: OVERVIEW */}
       {activeTab === "overview" && (
         <div className="space-y-6">
+          {/* AI Analysis Card (Gemini) */}
+          <div className="bg-gradient-to-br from-slate-900 via-slate-900/95 to-indigo-950/40 border border-indigo-500/30 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-indigo-300 flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-indigo-400" />
+                  วิเคราะห์สถิติด้วย AI (Gemini)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  ส่งผลคำนวณสถิติจากระบบให้ Gemini ช่วยสรุปเป็นภาษาไทย (ห้ามใช้ AI คิดเลขเอง)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleAiAnalyze}
+                disabled={aiLoading}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-sm font-medium transition cursor-pointer shrink-0"
+              >
+                {aiLoading ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    กำลังวิเคราะห์...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    ให้ AI ช่วยวิเคราะห์
+                  </>
+                )}
+              </button>
+            </div>
+
+            <input
+              type="text"
+              value={aiQuestion}
+              onChange={(e) => setAiQuestion(e.target.value)}
+              placeholder="คำถามเพิ่มเติม (ไม่บังคับ) เช่น เทียบเลข 2 กับ 6 หรือเน้นเลขค้างออก"
+              className="w-full rounded-xl bg-slate-950/70 border border-slate-700/70 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-400"
+            />
+
+            {aiError && (
+              <div className="rounded-xl bg-rose-950/50 border border-rose-500/40 px-4 py-3 text-sm text-rose-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-rose-400" />
+                <span>{aiError}</span>
+              </div>
+            )}
+
+            {aiResult && (
+              <div className="rounded-xl bg-slate-950/70 border border-indigo-500/20 p-4 text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+                {aiResult}
+              </div>
+            )}
+          </div>
+
           {/* Next Draw Forecast Card */}
           <div className="bg-gradient-to-br from-slate-900 via-slate-900/95 to-emerald-950/40 border border-amber-500/30 rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
