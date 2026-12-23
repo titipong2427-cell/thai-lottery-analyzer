@@ -226,6 +226,10 @@ export default function LotteryDashboard() {
               }
             : null,
           targetMonth: THAI_MONTHS[targetMonth],
+          targetCycle: targetCycle === "early" ? "งวดวันที่ 1 (ต้นเดือน)" : "งวดวันที่ 16 (กลางเดือน)",
+          nextDrawForecast: forecast,
+          multiModelConsensus: consensus,
+          threeDigitForecast: threeDigitForecast,
           hotDigits: summary.hotDigits.slice(0, 5).map((d) => ({
             digit: d.digit,
             back2Total: d.back2Total,
