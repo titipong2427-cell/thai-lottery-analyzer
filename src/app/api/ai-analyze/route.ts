@@ -41,7 +41,7 @@ export async function POST(req: Request) {
     : `ข้อมูลสถิติที่คำนวณไว้:\n${JSON.stringify(stats, null, 2)}\n\nช่วยสรุปบทวิเคราะห์เชิงสถิติสำหรับงวดถัดไปให้หน่อย`;
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -84,7 +84,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ok: true,
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash-lite",
       analysis: text,
       generatedAt: new Date().toISOString(),
     });
