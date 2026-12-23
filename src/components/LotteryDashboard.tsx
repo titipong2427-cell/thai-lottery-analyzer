@@ -843,7 +843,7 @@ export default function LotteryDashboard() {
             )}
 
             {aiResult && (
-              <div className="rounded-xl bg-slate-950/70 border border-indigo-500/20 p-4 text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+              <div className="rounded-xl bg-slate-950/70 border border-indigo-500/20 p-5 text-base sm:text-lg text-slate-100 whitespace-pre-wrap leading-relaxed">
                 {aiResult}
               </div>
             )}
